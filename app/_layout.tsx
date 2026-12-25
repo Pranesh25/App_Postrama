@@ -1,0 +1,105 @@
+import "../global.css";
+import React, { useEffect, useState } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { router, Stack, useRootNavigationState, useSegments } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { useColorScheme, View } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SplashScreen } from "@/components/SplashScreen";
+import { AuthProvider, useAuth } from "@/providers/AuthProvider";
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 1000 * 60 * 2,
+      gcTime: 1000 * 60 * 10,
+      refetchOnWindowFocus: false,
+      retry: 1,
+    },
+  },
+});
+
+const PUBLIC_SEGMENTS = new Set(["auth", "reset-password"]);
+
+function RootNavigator() {
+  const colorScheme = useColorScheme();
+  const isDark = colorScheme === "dark";
+  const { isLoading, isAuthenticated, isGuest } = useAuth();
+  const segments = useSegments();
+  const rootNavState = useRootNavigationState();
+  const [splashDone, setSplashDone] = useState(false);
+
+  // Match twttr-clone-central/src/pages/Feed.tsx: unauthenticated users go
+  // straight to /auth behind the splash screen unless they choose Browse as guest.
+  useEffect(() => {
+    if (isLoading || !rootNavState?.key) return;
+    const topSegment = segments[0] ?? "";
+    const onAuthRoute = PUBLIC_SEGMENTS.has(topSegment);
+
+    if (!isAuthenticated && !isGuest && !onAuthRoute) {
+      router.replace("/auth");
+    }
+  }, [isLoading, isAuthenticated, isGuest, segments, rootNavState?.key]);
+
+  return (
+    <View style={{ flex: 1, backgroundColor: "#000000" }}>
+      <StatusBar style={!splashDone || isDark ? "light" : "dark"} />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: {
+            backgroundColor: isDark ? "#000000" : "#ffffff",
+          },
+        }}
+      >
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="auth" />
+        <Stack.Screen name="auth/callback" />
+        <Stack.Screen name="reset-password" />
+        <Stack.Screen name="post/[postId]" />
+        <Stack.Screen name="profile/[username]" />
+        <Stack.Screen name="hashtag/[tag]" />
+        <Stack.Screen name="trending" />
+        <Stack.Screen name="community/[communityId]" />
+        <Stack.Screen name="community/[communityId]/members" />
+        <Stack.Screen name="messages/[conversationId]" />
+        <Stack.Screen name="blog/index" />
+        <Stack.Screen name="blog/[articleId]" />
+        <Stack.Screen name="clips" />
+        <Stack.Screen name="itch" />
+        <Stack.Screen name="journal" />
+        <Stack.Screen name="leaderboards" />
+        <Stack.Screen name="achievements" />
+        <Stack.Screen name="pricing" />
+        <Stack.Screen name="shop" />
+        <Stack.Screen name="live/index" />
+        <Stack.Screen name="live/[streamId]" />
+        <Stack.Screen
+          name="compose"
+          options={{
+            presentation: "modal",
+          }}
+        />
+      </Stack>
+
+      {!splashDone && (
+        <SplashScreen
+          ready={!isLoading}
+          onFinish={() => setSplashDone(true)}
+        />
+      )}
+    </View>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <SafeAreaProvider>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <RootNavigator />
+        </AuthProvider>
+      </QueryClientProvider>
+    </SafeAreaProvider>
+  );
+}

@@ -1,0 +1,259 @@
+import React, { useMemo, useState } from "react";
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  RefreshControl,
+  Text,
+  View,
+} from "react-native";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { router } from "expo-router";
+import {
+  AlertCircle,
+  LogIn,
+  PenSquare,
+  RefreshCw,
+} from "lucide-react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { PostCard } from "@/components/feed/PostCard";
+import { Button } from "@/components/ui/Button";
+import {
+  fetchFollowingIds,
+  listPilotPosts,
+} from "@/lib/data/postRepository";
+import { useAuth } from "@/providers/AuthProvider";
+import { isPostTrending } from "@/lib/utils/postMetrics";
+import { cn } from "@/lib/utils";
+
+type FeedTab = "all" | "following" | "trending";
+
+/**
+ * 1-to-1 mobile refactor of twttr-clone-central/src/pages/Feed.tsx.
+ * Live Supabase feed only — honest loading, empty, and error + retry states.
+ */
+export default function FeedScreen() {
+  const queryClient = useQueryClient();
+  const { user, isAuthenticated } = useAuth();
+  const currentUserId = user?.id ?? "";
+  const [activeTab, setActiveTab] = useState<FeedTab>("all");
+  const [refreshing, setRefreshing] = useState(false);
+
+  const {
+    data: postsRes,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: ["pilot-posts", currentUserId],
+    queryFn: () => listPilotPosts(currentUserId || null),
+  });
+
+  const { data: followingIds = [] } = useQuery({
+    queryKey: ["following-ids", currentUserId],
+    queryFn: () => fetchFollowingIds(currentUserId || null),
+    enabled: Boolean(currentUserId),
+  });
+
+  const rawPosts = postsRes?.data ?? [];
+
+  const visiblePosts = useMemo(() => {
+    if (activeTab === "following") {
+      return rawPosts.filter(
+        (p) => followingIds.includes(p.user_id) || p.user_id === currentUserId
+      );
+    }
+    if (activeTab === "trending") {
+      return [...rawPosts].sort((a, b) => {
+        const scoreA =
+          a.likes.length + a.comments.length * 2 + a.shares.length * 3;
+        const scoreB =
+          b.likes.length + b.comments.length * 2 + b.shares.length * 3;
+        const trendA = isPostTrending(
+          a.likes.length,
+          a.comments.length,
+          a.shares.length,
+          a.created_at
+        )
+          ? 100
+          : 0;
+        const trendB = isPostTrending(
+          b.likes.length,
+          b.comments.length,
+          b.shares.length,
+          b.created_at
+        )
+          ? 100
+          : 0;
+        return scoreB + trendB - (scoreA + trendA);
+      });
+    }
+    return rawPosts;
+  }, [rawPosts, activeTab, followingIds, currentUserId]);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    await queryClient.invalidateQueries({ queryKey: ["pilot-posts"] });
+    if (currentUserId) {
+      await queryClient.invalidateQueries({
+        queryKey: ["following-ids", currentUserId],
+      });
+    }
+    setRefreshing(false);
+  };
+
+  const handleTagOrMention = (label: string) => {
+    if (label.startsWith("#")) {
+      router.push({
+        pathname: "/hashtag/[tag]",
+        params: { tag: label.slice(1) },
+      });
+    } else if (label.startsWith("@")) {
+      router.push({
+        pathname: "/profile/[username]",
+        params: { username: label.slice(1) },
+      });
+    }
+  };
+
+  return (
+    <SafeAreaView
+      edges={["top", "left", "right"]}
+      className="flex-1 bg-background dark:bg-background-dark"
+    >
+      {/* Top Header */}
+      <View className="flex-row items-center justify-between border-b border-border dark:border-border-dark px-4 py-3">
+        <Text className="text-xl font-bold text-foreground dark:text-foreground-dark">
+          Post<Text className="text-primary">rama</Text>
+        </Text>
+
+        <View className="flex-row items-center gap-2">
+          {!isAuthenticated ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onPress={() => router.push("/auth")}
+            >
+              <LogIn size={14} color="#fa8231" />
+              <Text className="text-xs font-semibold text-primary">Sign In</Text>
+            </Button>
+          ) : null}
+
+          <Button size="sm" onPress={() => router.push("/compose")}>
+            <PenSquare size={14} color="#ffffff" />
+            <Text className="text-xs font-semibold text-white">Post</Text>
+          </Button>
+        </View>
+      </View>
+
+      {/* Feed Tabs */}
+      <View className="flex-row border-b border-border dark:border-border-dark bg-background dark:bg-background-dark">
+        {(
+          [
+            { id: "all", label: "For You" },
+            { id: "following", label: "Following" },
+            { id: "trending", label: "Trending" },
+          ] as { id: FeedTab; label: string }[]
+        ).map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <Pressable
+              key={tab.id}
+              onPress={() => setActiveTab(tab.id)}
+              className="flex-1 items-center py-3"
+            >
+              <Text
+                className={cn(
+                  "text-sm",
+                  active
+                    ? "font-bold text-primary"
+                    : "font-medium text-muted-foreground dark:text-muted-foreground-dark"
+                )}
+              >
+                {tab.label}
+              </Text>
+              <View
+                className={cn(
+                  "mt-1.5 h-0.5 w-12 rounded-full",
+                  active ? "bg-primary" : "bg-transparent"
+                )}
+              />
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {/* Posts List */}
+      {isLoading ? (
+        <View className="flex-1 items-center justify-center">
+          <ActivityIndicator size="large" color="#fa8231" />
+        </View>
+      ) : error ? (
+        <View className="flex-1 items-center justify-center px-6 gap-3">
+          <AlertCircle size={32} color="#ef4444" />
+          <Text className="text-center text-base font-semibold text-foreground dark:text-foreground-dark">
+            Couldn't load live feed
+          </Text>
+          <Text className="text-center text-xs leading-5 text-muted-foreground dark:text-muted-foreground-dark">
+            {error instanceof Error
+              ? error.message
+              : "Check your connection to Postrama's Supabase backend and try again."}
+          </Text>
+          <Button size="sm" onPress={() => refetch()} className="mt-1">
+            <RefreshCw size={14} color="#ffffff" />
+            <Text className="text-xs font-semibold text-white">Retry</Text>
+          </Button>
+        </View>
+      ) : (
+        <FlatList
+          data={visiblePosts}
+          keyExtractor={(item) => item.id}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={handleRefresh}
+              tintColor="#fa8231"
+            />
+          }
+          ListEmptyComponent={
+            <View className="items-center px-6 py-16 gap-2">
+              <Text className="text-base font-semibold text-foreground dark:text-foreground-dark">
+                No posts here yet
+              </Text>
+              <Text className="text-center text-sm text-muted-foreground dark:text-muted-foreground-dark">
+                {activeTab === "following" && !isAuthenticated
+                  ? "Sign in to see posts from creators you follow."
+                  : "Follow more creators or publish a new post."}
+              </Text>
+            </View>
+          }
+          renderItem={({ item }) => (
+            <PostCard
+              post={item}
+              currentUserId={currentUserId}
+              onCardPress={() =>
+                router.push({
+                  pathname: "/post/[postId]",
+                  params: { postId: item.id },
+                })
+              }
+              onCommentPress={() =>
+                router.push({
+                  pathname: "/post/[postId]",
+                  params: { postId: item.id },
+                })
+              }
+              onAuthorPress={(username) =>
+                router.push({
+                  pathname: "/profile/[username]",
+                  params: { username },
+                })
+              }
+              onTagOrMentionPress={handleTagOrMention}
+            />
+          )}
+        />
+      )}
+    </SafeAreaView>
+  );
+}

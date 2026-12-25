@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "Postrama",
+    "slug": "postrama",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "com.postrama.app",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "icon": "./assets/postrama-logo.png",
+    "splash": {
+      "image": "./assets/postrama-logo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#000000"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.postrama.app"
+    },
+    "android": {
+      "package": "com.postrama.app",
+      "edgeToEdgeEnabled": true
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "static"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
