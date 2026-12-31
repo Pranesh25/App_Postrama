@@ -208,6 +208,85 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
     }
   };
 
+  // Smart single media picker: image -> avatar cropper, video (<=5s) -> hero background.
+  const handlePickSmartMedia = async () => {
+    if (!isOwn || !currentUserId) return;
+    setMediaNotice(null);
+    try {
+      if (Platform.OS === "web" && typeof document !== "undefined") {
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = "image/jpeg,image/png,image/webp,video/mp4,video/webm";
+        input.onchange = async () => {
+          const file = input.files?.[0];
+          if (!file) return;
+          if (file.type.startsWith("video/")) {
+            setBgUploading(true);
+            try {
+              await uploadHeroVideo(currentUserId, file);
+              await queryClient.invalidateQueries({ queryKey: ["profile-detail"] });
+              setMediaNotice({
+                kind: "ok",
+                text: `Background video updated (${(file.size / 1024).toFixed(0)} KB)!`,
+              });
+            } catch (err) {
+              setMediaNotice({
+                kind: "error",
+                text: err instanceof Error ? err.message : "Could not upload video.",
+              });
+            } finally {
+              setBgUploading(false);
+            }
+            return;
+          }
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === "string") {
+              setCropSourceUri(reader.result);
+            }
+          };
+          reader.readAsDataURL(file);
+        };
+        input.click();
+        return;
+      }
+
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setMediaNotice({ kind: "error", text: "Allow media access to upload photo or video." });
+        return;
+      }
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images", "videos"],
+        videoMaxDuration: 5,
+        quality: 0.78,
+      });
+      if (!picked.canceled && picked.assets[0]) {
+        const asset = picked.assets[0];
+        if (asset.type === "video") {
+          setBgUploading(true);
+          try {
+            const resp = await fetch(asset.uri);
+            const blob = await resp.blob();
+            const sec = asset.duration ? asset.duration / 1000 : undefined;
+            await uploadHeroVideo(currentUserId, blob, sec);
+            await queryClient.invalidateQueries({ queryKey: ["profile-detail"] });
+            setMediaNotice({ kind: "ok", text: "Background video updated!" });
+          } finally {
+            setBgUploading(false);
+          }
+        } else {
+          setCropSourceUri(asset.uri);
+        }
+      }
+    } catch (err) {
+      setMediaNotice({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Could not update media.",
+      });
+    }
+  };
+
   const handlePickAvatar = async () => {
     if (!isOwn || !currentUserId) return;
     setMediaNotice(null);
@@ -520,7 +599,7 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
             position: "relative",
           }}
         >
-          {/* Background Layer: 5s looping video / compressed image / doodled fallback */}
+          {/* Background Layer: 5s looping video (or doodled canvas fallback — image stays in circle avatar!) */}
           {profile.hero_video_url && Platform.OS === "web" ? (
             <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
               {React.createElement("video", {
@@ -537,34 +616,6 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
                 },
               })}
             </View>
-          ) : profile.hero_image_url ? (
-            <Image
-              source={{ uri: profile.hero_image_url }}
-              style={{
-                position: "absolute",
-                top: 0,
-                left: 0,
-                right: 0,
-                bottom: 0,
-                width: "100%",
-                height: "100%",
-              }}
-              resizeMode="cover"
-            />
-          ) : profile.avatar_url ? (
-            <Image
-              source={{ uri: profile.avatar_url }}
-              style={{
-                position: "absolute",
-                top: 0,
-                left: 0,
-                right: 0,
-                bottom: 0,
-                width: "100%",
-                height: "100%",
-              }}
-              resizeMode="cover"
-            />
           ) : (
             <Svg
               viewBox="0 0 600 360"
@@ -715,7 +766,7 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
             </View>
           ) : null}
 
-          {/* Bottom Edge of Hero: Display Name + clean Camera icon (own profile) */}
+          {/* Bottom Edge of Hero: Circle Scribble-Ring Avatar (w/ Camera icon) + Display Name */}
           <View
             style={{
               position: "absolute",
@@ -732,13 +783,91 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
                 width: "100%",
                 maxWidth: 620,
                 alignSelf: "center",
-                flexDirection: "row",
-                alignItems: "flex-end",
-                justifyContent: "space-between",
-                gap: 12,
+                gap: 10,
               }}
             >
-              <View style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+              {/* Kept Circle Profile Photo with Scribble Ring & Camera Icon */}
+              <View
+                style={{
+                  width: 88,
+                  height: 88,
+                  position: "relative",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Svg
+                  viewBox="0 0 88 88"
+                  width={88}
+                  height={88}
+                  style={{ position: "absolute", top: 0, left: 0 }}
+                  pointerEvents="none"
+                >
+                  <Path
+                    d="M44 4 C68 3 85 20 83 45 C81 69 63 85 40 83 C18 81 4 62 6 39 C8 16 24 5 49 6"
+                    fill="rgba(0,0,0,0.65)"
+                    stroke="#fa8231"
+                    strokeWidth={2.4}
+                    strokeLinecap="round"
+                  />
+                  <Path
+                    d="M36 6 C62 4 82 22 79 47 C76 70 57 83 34 80"
+                    fill="none"
+                    stroke="#c8a34b"
+                    strokeWidth={1.4}
+                    strokeDasharray="6 4"
+                    strokeLinecap="round"
+                    opacity={0.85}
+                  />
+                </Svg>
+                <View
+                  style={{
+                    width: 72,
+                    height: 72,
+                    borderRadius: 36,
+                    overflow: "hidden",
+                    backgroundColor: "#131315",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Avatar
+                    size="lg"
+                    sizePx={72}
+                    src={profile.avatar_url}
+                    fallback={profile.display_name}
+                  />
+                </View>
+
+                {isOwn ? (
+                  <Pressable
+                    onPress={() => setMediaMenuOpen(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Upload profile photo or 5s video background"
+                    style={({ pressed }) => [
+                      {
+                        position: "absolute",
+                        right: -2,
+                        bottom: -2,
+                        width: 30,
+                        height: 30,
+                        borderRadius: 15,
+                        backgroundColor: "#fa8231",
+                        borderWidth: 2,
+                        borderColor: "#000000",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        zIndex: 6,
+                      },
+                      pressed && { opacity: 0.8 },
+                    ]}
+                  >
+                    <Camera size={14} color="#ffffff" strokeWidth={2.3} />
+                  </Pressable>
+                ) : null}
+              </View>
+
+              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                 <Text
                   style={{
                     fontSize: 30,
@@ -752,29 +881,6 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
                 {profile.is_verified ? <VerifiedTick size={18} /> : null}
                 {isEarlyAdopter(profile.created_at) ? <EarlyAdopterBadge /> : null}
               </View>
-
-              {isOwn ? (
-                <Pressable
-                  onPress={() => setMediaMenuOpen(true)}
-                  accessibilityRole="button"
-                  accessibilityLabel="Update profile photo or background"
-                  style={({ pressed }) => [
-                    {
-                      width: 40,
-                      height: 40,
-                      borderRadius: 20,
-                      backgroundColor: "#fa8231",
-                      borderWidth: 2,
-                      borderColor: "#000000",
-                      alignItems: "center",
-                      justifyContent: "center",
-                    },
-                    pressed && { opacity: 0.8 },
-                  ]}
-                >
-                  <Camera size={18} color="#ffffff" strokeWidth={2.2} />
-                </Pressable>
-              ) : null}
             </View>
           </View>
         </View>
@@ -1263,7 +1369,7 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
             <Pressable
               onPress={() => {
                 setMediaMenuOpen(false);
-                void handlePickAvatar();
+                void handlePickSmartMedia();
               }}
               style={{
                 flexDirection: "row",
@@ -1272,44 +1378,17 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
                 borderRadius: 14,
                 backgroundColor: "#0a0a0b",
                 borderWidth: 1,
-                borderColor: "#262523",
+                borderColor: "rgba(250,130,49,0.45)",
                 padding: 14,
               }}
             >
               <Camera size={18} color="#fa8231" />
               <View style={{ flex: 1 }}>
                 <Text style={{ fontSize: 14, fontWeight: "700", color: "#f5f0e6" }}>
-                  Upload profile photo
+                  Upload photo or 5s video
                 </Text>
                 <Text style={{ fontSize: 11.5, color: "#9e9890" }}>
-                  Crop & compress to 400×400 JPEG
-                </Text>
-              </View>
-            </Pressable>
-
-            <Pressable
-              onPress={() => {
-                setMediaMenuOpen(false);
-                void handlePickHeroMedia();
-              }}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 12,
-                borderRadius: 14,
-                backgroundColor: "#0a0a0b",
-                borderWidth: 1,
-                borderColor: "#262523",
-                padding: 14,
-              }}
-            >
-              <Film size={18} color="#c8a34b" />
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 14, fontWeight: "700", color: "#f5f0e6" }}>
-                  Upload 5s video / photo BG
-                </Text>
-                <Text style={{ fontSize: 11.5, color: "#9e9890" }}>
-                  Muted loop, max 5s & 3 MB (auto-compressed image)
+                  Image → circle avatar (with crop) · Video (≤5s, ≤3 MB) → background
                 </Text>
               </View>
             </Pressable>
@@ -1333,7 +1412,7 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
               >
                 <Trash2 size={18} color="#fca5a5" />
                 <Text style={{ fontSize: 14, fontWeight: "700", color: "#fca5a5" }}>
-                  Reset background to doodles
+                  Delete background video
                 </Text>
               </Pressable>
             ) : null}

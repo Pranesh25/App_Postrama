@@ -34,12 +34,23 @@ export async function uploadOptimizedAvatar(
     });
   if (uploadErr) throw uploadErr;
 
+  // Keep only 1 profile photo — clean up any old alternative extensions / hero image.
+  await client.storage
+    .from("avatars")
+    .remove([
+      `${userId}/avatar.png`,
+      `${userId}/avatar.webp`,
+      `${userId}/hero-bg.jpg`,
+      `${userId}/hero-bg.png`,
+      `${userId}/hero-bg.webp`,
+    ]);
+
   const { data } = client.storage.from("avatars").getPublicUrl(path);
   const publicUrl = `${data.publicUrl}?v=${Date.now()}`;
 
   const { error: dbErr } = await client
     .from("profiles")
-    .update({ avatar_url: publicUrl })
+    .update({ avatar_url: publicUrl, hero_image_url: null })
     .eq("id", userId);
   if (dbErr) throw dbErr;
 
@@ -124,6 +135,7 @@ export async function uploadHeroVideo(
   const mime =
     fileOrBlob.type === "video/webm" ? "video/webm" : "video/mp4";
   const ext = mime === "video/webm" ? "webm" : "mp4";
+  const otherExt = ext === "mp4" ? "webm" : "mp4";
   const path = `${userId}/hero-bg.${ext}`;
 
   const { error: uploadErr } = await client.storage
@@ -134,6 +146,16 @@ export async function uploadHeroVideo(
       cacheControl: "3600",
     });
   if (uploadErr) throw uploadErr;
+
+  // Keep only 1 background video — remove old format & any legacy hero images.
+  await client.storage
+    .from("avatars")
+    .remove([
+      `${userId}/hero-bg.${otherExt}`,
+      `${userId}/hero-bg.jpg`,
+      `${userId}/hero-bg.png`,
+      `${userId}/hero-bg.webp`,
+    ]);
 
   const { data } = client.storage.from("avatars").getPublicUrl(path);
   const publicUrl = `${data.publicUrl}?v=${Date.now()}`;
@@ -149,6 +171,16 @@ export async function uploadHeroVideo(
 
 export async function clearProfileHeroMedia(userId: string): Promise<void> {
   const client = requireClient();
+  // Delete actual stored files so zero orphan videos remain in Storage.
+  await client.storage
+    .from("avatars")
+    .remove([
+      `${userId}/hero-bg.mp4`,
+      `${userId}/hero-bg.webm`,
+      `${userId}/hero-bg.jpg`,
+      `${userId}/hero-bg.png`,
+      `${userId}/hero-bg.webp`,
+    ]);
   const { error } = await client
     .from("profiles")
     .update({ hero_video_url: null, hero_image_url: null })
