@@ -204,7 +204,7 @@ export async function sendDirectMessage(input: {
   content: string;
   replyToId?: string | null;
   mediaUrl?: string | null;
-  messageType?: "text" | "gif" | "sticker";
+  messageType?: "text" | "gif" | "sticker" | "image" | "video" | "audio";
 }): Promise<DirectMessage> {
   const client = requireClient();
   const messageType = input.messageType ?? (input.mediaUrl ? "gif" : "text");
