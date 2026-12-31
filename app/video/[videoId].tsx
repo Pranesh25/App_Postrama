@@ -1,7 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -19,12 +18,12 @@ import {
   ChevronUp,
   Eye,
   Heart,
-  Play,
   Share2,
   Trash2,
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "@/components/ui/Avatar";
+import { AutoPreviewVideo } from "@/components/video/AutoPreviewVideo";
 import { VideoBottomNav } from "@/components/video/VideoBottomNav";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -32,10 +31,10 @@ import {
   deleteComment,
   fetchComments,
   fetchPostById,
-  recordPostView,
   toggleFollowUser,
   togglePostLike,
 } from "@/lib/data/postRepository";
+import { sendWatchHeartbeat, trackPlaybackView } from "@/lib/data/videoAnalytics";
 import type { CommentItem } from "@/lib/data/types";
 import { useAuth } from "@/providers/AuthProvider";
 import { formatRelativeTime, formatViewCount } from "@/lib/utils/postMetrics";
@@ -105,12 +104,95 @@ export default function VideoWatchScreen() {
     }
   }, [video?.title]);
 
-  // Record a view once on mount when watching
+  // Real playback-based view counting + 15s watch-time & retention heartbeat
+  const watchRef = useRef({
+    viewCounted: false,
+    viewInFlight: false,
+    accumulatedWatched: 0,
+    pendingHeartbeatDelta: 0,
+    lastTimeSec: 0,
+    durationSec: 0,
+    lastHeartbeatAt: 0,
+  });
+
+  const flushHeartbeat = useCallback(
+    (currentSec?: number, durationSec?: number) => {
+      if (!videoId) return;
+      const st = watchRef.current;
+      const delta = st.pendingHeartbeatDelta;
+      const curr = currentSec ?? st.lastTimeSec;
+      const dur = durationSec ?? st.durationSec;
+      if (delta < 0.5) return;
+      st.pendingHeartbeatDelta = 0;
+      st.lastHeartbeatAt = Date.now();
+      void sendWatchHeartbeat({
+        postId: videoId,
+        userId: currentUserId || null,
+        watchedDelta: delta,
+        currentSecond: curr,
+        durationSeconds: dur,
+      });
+    },
+    [videoId, currentUserId]
+  );
+
+  // Reset tracking when navigating between videos & flush on unmount/unload
   useEffect(() => {
-    if (videoId && currentUserId) {
-      void recordPostView(videoId, currentUserId);
+    watchRef.current = {
+      viewCounted: false,
+      viewInFlight: false,
+      accumulatedWatched: 0,
+      pendingHeartbeatDelta: 0,
+      lastTimeSec: 0,
+      durationSec: 0,
+      lastHeartbeatAt: Date.now(),
+    };
+
+    const handleBeforeUnload = () => flushHeartbeat();
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      window.addEventListener("beforeunload", handleBeforeUnload);
     }
-  }, [videoId, currentUserId]);
+    return () => {
+      flushHeartbeat();
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        window.removeEventListener("beforeunload", handleBeforeUnload);
+      }
+    };
+  }, [videoId, flushHeartbeat]);
+
+  const handleVideoTimeUpdate = (el: HTMLVideoElement) => {
+    if (!videoId || !el) return;
+    const st = watchRef.current;
+    const nowSec = Number.isFinite(el.currentTime) ? el.currentTime : 0;
+    const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+    st.durationSec = dur;
+
+    const delta = nowSec - st.lastTimeSec;
+    st.lastTimeSec = nowSec;
+    // Count only normal forward playback deltas (ignore seeks > 2.5s)
+    if (delta > 0 && delta <= 2.5) {
+      st.accumulatedWatched += delta;
+      st.pendingHeartbeatDelta += delta;
+    }
+
+    // Count 1 real view after >= 3s (or 30% of shorter videos under 10s)
+    const threshold = dur > 0 ? Math.min(3, dur * 0.3) : 3;
+    if (!st.viewCounted && !st.viewInFlight && st.accumulatedWatched >= threshold) {
+      st.viewInFlight = true;
+      void trackPlaybackView(videoId, currentUserId || null).then((didIncrement) => {
+        st.viewCounted = true;
+        st.viewInFlight = false;
+        if (didIncrement) {
+          void queryClient.invalidateQueries({ queryKey: ["video-watch", videoId] });
+        }
+      });
+    }
+
+    // Send watch-time & retention heartbeat every 15 seconds
+    if (Date.now() - st.lastHeartbeatAt >= 15000 && st.pendingHeartbeatDelta >= 1) {
+      flushHeartbeat(nowSec, dur);
+    }
+  };
 
   // Check if viewer already follows this creator
   useEffect(() => {
@@ -391,6 +473,12 @@ export default function VideoWatchScreen() {
                 autoPlay: true,
                 playsInline: true,
                 poster: video.thumbnail_url ?? undefined,
+                onTimeUpdate: (e: React.SyntheticEvent<HTMLVideoElement>) =>
+                  handleVideoTimeUpdate(e.currentTarget),
+                onPause: (e: React.SyntheticEvent<HTMLVideoElement>) =>
+                  flushHeartbeat(e.currentTarget.currentTime, e.currentTarget.duration),
+                onEnded: (e: React.SyntheticEvent<HTMLVideoElement>) =>
+                  flushHeartbeat(e.currentTarget.duration || e.currentTarget.currentTime, e.currentTarget.duration),
                 style: {
                   width: "100%",
                   height: "100%",
@@ -399,9 +487,7 @@ export default function VideoWatchScreen() {
                   backgroundColor: "#000000",
                 },
               })
-            ) : (
-              <Play size={34} color="#fa8231" fill="#fa8231" />
-            )}
+            ) : null}
           </View>
 
           <View style={{ paddingHorizontal: 16, paddingTop: 14, gap: 14 }}>
@@ -623,42 +709,12 @@ export default function VideoWatchScreen() {
                           pressed && { opacity: 0.84 },
                         ]}
                       >
-                        <View
-                          style={{
-                            width: "100%",
-                            aspectRatio: 16 / 9,
-                            borderRadius: 14,
-                            overflow: "hidden",
-                            backgroundColor: "#131315",
-                            borderWidth: 1.2,
-                            borderColor: "#2e2c2a",
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
-                        >
-                          {rv.thumbnail_url ? (
-                            <Image
-                              source={{ uri: rv.thumbnail_url }}
-                              style={{ width: "100%", height: "100%" }}
-                              resizeMode="cover"
-                            />
-                          ) : rvMedia && Platform.OS === "web" ? (
-                            React.createElement("video", {
-                              src: rvMedia,
-                              muted: true,
-                              preload: "metadata",
-                              playsInline: true,
-                              style: {
-                                width: "100%",
-                                height: "100%",
-                                objectFit: "cover",
-                                display: "block",
-                              },
-                            })
-                          ) : (
-                            <Play size={20} color="#fa8231" fill="#fa8231" />
-                          )}
-                        </View>
+                        <AutoPreviewVideo
+                          thumbnailUrl={rv.thumbnail_url}
+                          videoUrl={rvMedia}
+                          aspectRatio={16 / 9}
+                          borderRadius={14}
+                        />
                         <Text
                           numberOfLines={2}
                           style={{ fontSize: 13.5, fontWeight: "800", color: "#f5f0e6" }}

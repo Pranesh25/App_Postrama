@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import {
   ActivityIndicator,
   Platform,
@@ -15,6 +15,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { VideoBottomNav } from "@/components/video/VideoBottomNav";
 import { supabase } from "@/integrations/supabase/client";
+import { sendWatchHeartbeat, trackPlaybackView } from "@/lib/data/videoAnalytics";
+import { useAuth } from "@/providers/AuthProvider";
 import { formatViewCount } from "@/lib/utils/postMetrics";
 
 type ReelRow = {
@@ -28,6 +30,53 @@ type ReelRow = {
 };
 
 export default function VideoReelsScreen() {
+  const { user } = useAuth();
+  const currentUserId = user?.id ?? null;
+  const reelWatchMap = useRef<
+    Record<
+      string,
+      {
+        viewCounted: boolean;
+        viewInFlight: boolean;
+        accumulated: number;
+        pendingDelta: number;
+        lastTime: number;
+        duration: number;
+        lastBeat: number;
+      }
+    >
+  >({});
+
+  const getReelState = (id: string) => {
+    if (!reelWatchMap.current[id]) {
+      reelWatchMap.current[id] = {
+        viewCounted: false,
+        viewInFlight: false,
+        accumulated: 0,
+        pendingDelta: 0,
+        lastTime: 0,
+        duration: 0,
+        lastBeat: Date.now(),
+      };
+    }
+    return reelWatchMap.current[id];
+  };
+
+  const flushReelBeat = (id: string, curr?: number, dur?: number) => {
+    const st = getReelState(id);
+    if (st.pendingDelta < 0.5) return;
+    const delta = st.pendingDelta;
+    st.pendingDelta = 0;
+    st.lastBeat = Date.now();
+    void sendWatchHeartbeat({
+      postId: id,
+      userId: currentUserId,
+      watchedDelta: delta,
+      currentSecond: curr ?? st.lastTime,
+      durationSeconds: dur ?? st.duration,
+    });
+  };
+
   useEffect(() => {
     if (Platform.OS === "web" && typeof document !== "undefined") {
       document.title = "Clips — Postrama";
@@ -194,6 +243,32 @@ export default function VideoReelsScreen() {
                     loop: true,
                     playsInline: true,
                     preload: "metadata",
+                    onTimeUpdate: (e: React.SyntheticEvent<HTMLVideoElement>) => {
+                      const el = e.currentTarget;
+                      const st = getReelState(reel.id);
+                      const now = Number.isFinite(el.currentTime) ? el.currentTime : 0;
+                      const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+                      st.duration = dur;
+                      const delta = now - st.lastTime;
+                      st.lastTime = now;
+                      if (delta > 0 && delta <= 2.5) {
+                        st.accumulated += delta;
+                        st.pendingDelta += delta;
+                      }
+                      const threshold = dur > 0 ? Math.min(3, dur * 0.3) : 3;
+                      if (!st.viewCounted && !st.viewInFlight && st.accumulated >= threshold) {
+                        st.viewInFlight = true;
+                        void trackPlaybackView(reel.id, currentUserId).then(() => {
+                          st.viewCounted = true;
+                          st.viewInFlight = false;
+                        });
+                      }
+                      if (Date.now() - st.lastBeat >= 15000 && st.pendingDelta >= 1) {
+                        flushReelBeat(reel.id, now, dur);
+                      }
+                    },
+                    onPause: (e: React.SyntheticEvent<HTMLVideoElement>) =>
+                      flushReelBeat(reel.id, e.currentTarget.currentTime, e.currentTarget.duration),
                     style: {
                       width: "100%",
                       height: "100%",

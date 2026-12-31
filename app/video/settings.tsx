@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -17,15 +18,15 @@ import {
   Film,
   ListVideo,
   Pencil,
-  Play,
   X,
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import Svg, { Path } from "react-native-svg";
+import Svg, { Circle, Path } from "react-native-svg";
 import { Avatar } from "@/components/ui/Avatar";
 import { VideoBottomNav } from "@/components/video/VideoBottomNav";
 import { supabase } from "@/integrations/supabase/client";
 import { updateUserProfile } from "@/lib/data/postRepository";
+import { fetchChannelWatchAnalytics } from "@/lib/data/videoAnalytics";
 import { useAuth } from "@/providers/AuthProvider";
 import { formatViewCount } from "@/lib/utils/postMetrics";
 
@@ -36,11 +37,79 @@ type ChannelVideoItem = {
   title: string | null;
   content: string;
   media_urls: string[] | null;
+  thumbnail_url: string | null;
   view_count: number;
   likes_count: number;
   comments_count: number;
   created_at: string;
 };
+
+function formatWatchDuration(totalSeconds: number): string {
+  const s = Math.max(0, Math.round(totalSeconds));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${m % 60}m`;
+}
+
+function RetentionCurve({ points }: { points: number[] }) {
+  const w = 280;
+  const h = 76;
+  const padX = 8;
+  const padY = 10;
+  const plotW = w - padX * 2;
+  const plotH = h - padY * 2;
+
+  const coords = points.map((pct, i) => {
+    const x = padX + (i / Math.max(1, points.length - 1)) * plotW;
+    const y = padY + (1 - Math.max(0, Math.min(100, pct)) / 100) * plotH;
+    return { x, y, pct };
+  });
+
+  const lineD = coords
+    .map((pt, i) => `${i === 0 ? "M" : "L"}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
+    .join(" ");
+  const areaD = `${lineD} L${(padX + plotW).toFixed(1)},${(padY + plotH).toFixed(1)} L${padX.toFixed(1)},${(padY + plotH).toFixed(1)} Z`;
+
+  return (
+    <View style={{ gap: 4 }}>
+      <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+        <Text style={{ fontSize: 10.5, fontWeight: "700", color: "#9e9890" }}>
+          Audience Retention
+        </Text>
+        <Text style={{ fontSize: 10.5, fontWeight: "700", color: "#c8a34b" }}>
+          0% → 100%
+        </Text>
+      </View>
+      <View
+        style={{
+          borderRadius: 12,
+          backgroundColor: "#0a0a0b",
+          borderWidth: 1,
+          borderColor: "#262523",
+          paddingVertical: 6,
+          alignItems: "center",
+        }}
+      >
+        <Svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`}>
+          <Path d={areaD} fill="rgba(250,130,49,0.16)" />
+          <Path
+            d={lineD}
+            fill="none"
+            stroke="#fa8231"
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          {coords.map((pt, idx) => (
+            <Circle key={idx} cx={pt.x} cy={pt.y} r={2.3} fill="#c8a34b" />
+          ))}
+        </Svg>
+      </View>
+    </View>
+  );
+}
 
 /**
  * Channel & Video Settings page (YouTube-style):
@@ -79,7 +148,7 @@ export default function VideoSettingsScreen() {
       if (!supabase || !userId) return [];
       const { data, error } = await supabase
         .from("posts")
-        .select("id, title, content, media_urls, view_count, created_at, likes(id), comments(id)")
+        .select("id, title, content, media_urls, thumbnail_url, view_count, created_at, likes(id), comments(id)")
         .eq("user_id", userId)
         .eq("media_type", "video")
         .order("created_at", { ascending: false })
@@ -91,6 +160,7 @@ export default function VideoSettingsScreen() {
         title: row.title ?? null,
         content: row.content ?? "",
         media_urls: Array.isArray(row.media_urls) ? (row.media_urls as string[]) : null,
+        thumbnail_url: row.thumbnail_url ?? null,
         view_count: row.view_count ?? 0,
         likes_count: Array.isArray(row.likes) ? row.likes.length : 0,
         comments_count: Array.isArray(row.comments) ? row.comments.length : 0,
@@ -98,6 +168,13 @@ export default function VideoSettingsScreen() {
       }));
     },
     enabled: Boolean(userId),
+  });
+
+  const postIds = useMemo(() => channelPosts.map((p) => p.id), [channelPosts]);
+  const { data: watchAnalytics } = useQuery({
+    queryKey: ["video-watch-analytics", userId, postIds.join(",")],
+    queryFn: () => fetchChannelWatchAnalytics(postIds),
+    enabled: Boolean(userId && postIds.length > 0),
   });
 
   const isReel = (v: ChannelVideoItem) => /#shorts?\b|#reels?\b/i.test(v.content);
@@ -364,6 +441,16 @@ export default function VideoSettingsScreen() {
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
                   {[
                     { label: "Total Views", value: formatViewCount(totalViews), color: "#fa8231" },
+                    {
+                      label: "Watch Hours",
+                      value: `${(watchAnalytics?.totalWatchHours ?? 0).toFixed(2)}h`,
+                      color: "#c8a34b",
+                    },
+                    {
+                      label: "Avg % Watched",
+                      value: `${watchAnalytics?.avgPctWatched ?? 0}%`,
+                      color: "#6ee7b7",
+                    },
                     { label: "Videos", value: String(videos.length), color: "#f5f0e6" },
                     { label: "Clips", value: String(reels.length), color: "#c8a34b" },
                     { label: "Likes", value: String(totalLikes), color: "#6ee7b7" },
@@ -500,6 +587,7 @@ export default function VideoSettingsScreen() {
                 <View style={{ gap: 10 }}>
                   {(tab === "videos" ? videos : reels).map((item) => {
                     const statsOpen = selectedVideoStats === item.id;
+                    const vStats = watchAnalytics?.byPostId[item.id];
                     return (
                       <View
                         key={item.id}
@@ -531,9 +619,10 @@ export default function VideoSettingsScreen() {
                           >
                             <View
                               style={{
-                                width: 52,
+                                width: 56,
                                 height: 34,
                                 borderRadius: 8,
+                                overflow: "hidden",
                                 backgroundColor: "#0a0a0b",
                                 borderWidth: 1,
                                 borderColor: "#2e2c2a",
@@ -541,7 +630,15 @@ export default function VideoSettingsScreen() {
                                 justifyContent: "center",
                               }}
                             >
-                              <Play size={14} color="#fa8231" fill="#fa8231" />
+                              {item.thumbnail_url ? (
+                                <Image
+                                  source={{ uri: item.thumbnail_url }}
+                                  style={{ width: "100%", height: "100%" }}
+                                  resizeMode="cover"
+                                />
+                              ) : (
+                                <Film size={14} color="#9e9890" />
+                              )}
                             </View>
                             <View style={{ flex: 1 }}>
                               <Text
@@ -577,32 +674,66 @@ export default function VideoSettingsScreen() {
                         {statsOpen ? (
                           <View
                             style={{
-                              flexDirection: "row",
-                              justifyContent: "space-around",
                               borderTopWidth: 1,
                               borderStyle: "dashed",
                               borderTopColor: "#262523",
                               paddingTop: 10,
+                              gap: 12,
                             }}
                           >
-                            <View style={{ alignItems: "center" }}>
-                              <Text style={{ fontSize: 15, fontWeight: "900", color: "#fa8231" }}>
-                                {item.view_count}
-                              </Text>
-                              <Text style={{ fontSize: 11, color: "#9e9890" }}>Views</Text>
+                            <View
+                              style={{
+                                flexDirection: "row",
+                                justifyContent: "space-around",
+                                flexWrap: "wrap",
+                                rowGap: 8,
+                              }}
+                            >
+                              <View style={{ alignItems: "center", minWidth: 56 }}>
+                                <Text style={{ fontSize: 15, fontWeight: "900", color: "#fa8231" }}>
+                                  {item.view_count}
+                                </Text>
+                                <Text style={{ fontSize: 11, color: "#9e9890" }}>Views</Text>
+                              </View>
+                              <View style={{ alignItems: "center", minWidth: 56 }}>
+                                <Text style={{ fontSize: 15, fontWeight: "900", color: "#c8a34b" }}>
+                                  {formatWatchDuration(vStats?.totalWatchedSeconds ?? 0)}
+                                </Text>
+                                <Text style={{ fontSize: 11, color: "#9e9890" }}>Watch Time</Text>
+                              </View>
+                              <View style={{ alignItems: "center", minWidth: 56 }}>
+                                <Text style={{ fontSize: 15, fontWeight: "900", color: "#6ee7b7" }}>
+                                  {vStats?.avgPctWatched ?? 0}%
+                                </Text>
+                                <Text style={{ fontSize: 11, color: "#9e9890" }}>Avg Watched</Text>
+                              </View>
+                              <View style={{ alignItems: "center", minWidth: 56 }}>
+                                <Text style={{ fontSize: 15, fontWeight: "900", color: "#6ee7b7" }}>
+                                  {item.likes_count}
+                                </Text>
+                                <Text style={{ fontSize: 11, color: "#9e9890" }}>Likes</Text>
+                              </View>
+                              <View style={{ alignItems: "center", minWidth: 56 }}>
+                                <Text style={{ fontSize: 15, fontWeight: "900", color: "#e8dec8" }}>
+                                  {item.comments_count}
+                                </Text>
+                                <Text style={{ fontSize: 11, color: "#9e9890" }}>Comments</Text>
+                              </View>
                             </View>
-                            <View style={{ alignItems: "center" }}>
-                              <Text style={{ fontSize: 15, fontWeight: "900", color: "#6ee7b7" }}>
-                                {item.likes_count}
+
+                            {vStats && vStats.sessionsCount > 0 ? (
+                              <RetentionCurve points={vStats.retentionCurve} />
+                            ) : (
+                              <Text
+                                style={{
+                                  fontSize: 11.5,
+                                  color: "#78736c",
+                                  textAlign: "center",
+                                }}
+                              >
+                                Retention curve appears after viewers watch this video.
                               </Text>
-                              <Text style={{ fontSize: 11, color: "#9e9890" }}>Likes</Text>
-                            </View>
-                            <View style={{ alignItems: "center" }}>
-                              <Text style={{ fontSize: 15, fontWeight: "900", color: "#e8dec8" }}>
-                                {item.comments_count}
-                              </Text>
-                              <Text style={{ fontSize: 11, color: "#9e9890" }}>Comments</Text>
-                            </View>
+                            )}
                           </View>
                         ) : null}
                       </View>

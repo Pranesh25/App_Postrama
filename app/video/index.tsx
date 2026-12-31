@@ -11,9 +11,10 @@ import {
 } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { ArrowLeft, Clapperboard, Film, Play } from "lucide-react-native";
+import { ArrowLeft, Clapperboard, Film } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Circle, Path } from "react-native-svg";
+import { AutoPreviewVideo } from "@/components/video/AutoPreviewVideo";
 import { VideoBottomNav } from "@/components/video/VideoBottomNav";
 import { supabase } from "@/integrations/supabase/client";
 import { formatRelativeTime, formatViewCount } from "@/lib/utils/postMetrics";
@@ -235,7 +236,7 @@ export default function VideoHomeScreen() {
                     justifyContent: "center",
                   }}
                 >
-                  <Play size={22} color="#fa8231" fill="#fa8231" />
+                  <Film size={22} color="#fa8231" />
                 </View>
                 <Text style={{ fontSize: 15, fontWeight: "800", color: "#f5f0e6" }}>
                   No videos yet
@@ -272,57 +273,12 @@ export default function VideoHomeScreen() {
                         pressed && { opacity: 0.84 },
                       ]}
                     >
-                      <View
-                        style={{
-                          width: "100%",
-                          aspectRatio: 16 / 9,
-                          borderRadius: 16,
-                          overflow: "hidden",
-                          backgroundColor: "#131315",
-                          borderWidth: 1.2,
-                          borderColor: "#2e2c2a",
-                          position: "relative",
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        {vid.thumbnail_url ? (
-                          <Image
-                            source={{ uri: vid.thumbnail_url }}
-                            style={{ width: "100%", height: "100%" }}
-                            resizeMode="cover"
-                          />
-                        ) : mediaUrl && Platform.OS === "web" ? (
-                          React.createElement("video", {
-                            src: mediaUrl,
-                            muted: true,
-                            preload: "metadata",
-                            playsInline: true,
-                            style: {
-                              width: "100%",
-                              height: "100%",
-                              objectFit: "cover",
-                              display: "block",
-                            },
-                          })
-                        ) : null}
-
-                        <View
-                          style={{
-                            position: "absolute",
-                            width: 44,
-                            height: 44,
-                            borderRadius: 22,
-                            backgroundColor: "rgba(0,0,0,0.68)",
-                            borderWidth: 1.5,
-                            borderColor: "#fa8231",
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <Play size={18} color="#fa8231" fill="#fa8231" />
-                        </View>
-                      </View>
+                      <AutoPreviewVideo
+                        thumbnailUrl={vid.thumbnail_url}
+                        videoUrl={mediaUrl}
+                        aspectRatio={16 / 9}
+                        borderRadius={16}
+                      />
 
                       <View style={{ paddingHorizontal: 2, gap: 2 }}>
                         <Text
@@ -420,42 +376,26 @@ export default function VideoHomeScreen() {
                       style={({ pressed }) => [
                         {
                           width: 158,
-                          aspectRatio: 9 / 14,
+                          position: "relative",
                           borderRadius: 18,
                           overflow: "hidden",
-                          backgroundColor: "#131315",
-                          borderWidth: 1.2,
-                          borderColor: "#2e2c2a",
-                          position: "relative",
-                          justifyContent: "flex-end",
                         },
                         pressed && { opacity: 0.85 },
                       ]}
                     >
-                      {reel.thumbnail_url ? (
-                        <Image
-                          source={{ uri: reel.thumbnail_url }}
-                          style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-                          resizeMode="cover"
-                        />
-                      ) : mediaUrl && Platform.OS === "web" ? (
-                        React.createElement("video", {
-                          src: mediaUrl,
-                          muted: true,
-                          preload: "metadata",
-                          playsInline: true,
-                          style: {
-                            position: "absolute",
-                            inset: 0,
-                            width: "100%",
-                            height: "100%",
-                            objectFit: "cover",
-                            display: "block",
-                          },
-                        })
-                      ) : null}
+                      <AutoPreviewVideo
+                        thumbnailUrl={reel.thumbnail_url}
+                        videoUrl={mediaUrl}
+                        aspectRatio={9 / 14}
+                        borderRadius={18}
+                      />
                       <View
+                        pointerEvents="none"
                         style={{
+                          position: "absolute",
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
                           padding: 10,
                           backgroundColor: "rgba(0,0,0,0.58)",
                           gap: 2,
