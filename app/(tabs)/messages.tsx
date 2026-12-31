@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -13,6 +14,7 @@ import { router } from "expo-router";
 import {
   MessageSquarePlus,
   Search as SearchIcon,
+  Sparkles,
   X,
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -134,13 +136,66 @@ export default function MessagesScreen() {
             </Text>
           </View>
         ) : conversations.length === 0 ? (
-          <View className="items-center px-6 py-16">
-            <Text className="text-sm text-muted-foreground dark:text-muted-foreground-dark">
-              No conversations yet. Tap New to start a chat!
-            </Text>
+          <View>
+            <Pressable
+              onPress={() => router.push("/messages/postrama")}
+              className="flex-row items-center gap-3 border-b border-border dark:border-border-dark bg-primary/5 px-4 py-3.5 active:opacity-85"
+            >
+              <Image
+                source={require("../../assets/postrama-logo.png")}
+                className="h-11 w-11 rounded-full"
+              />
+              <View className="flex-1 gap-0.5">
+                <View className="flex-row items-center gap-1.5">
+                  <Text className="text-sm font-bold text-foreground dark:text-foreground-dark">
+                    Postrama
+                  </Text>
+                  <View className="flex-row items-center gap-0.5 rounded-full bg-primary/15 px-1.5 py-0.5">
+                    <Sparkles size={10} color="#fa8231" />
+                    <Text className="text-[9px] font-bold text-primary">
+                      Official
+                    </Text>
+                  </View>
+                </View>
+                <Text className="text-xs text-muted-foreground dark:text-muted-foreground-dark">
+                  Platform updates & announcements
+                </Text>
+              </View>
+            </Pressable>
+            <View className="items-center px-6 py-16">
+              <Text className="text-sm text-muted-foreground dark:text-muted-foreground-dark">
+                No conversations yet. Tap New to start a chat!
+              </Text>
+            </View>
           </View>
         ) : (
-          conversations.map((conv) => (
+          <>
+            <Pressable
+              onPress={() => router.push("/messages/postrama")}
+              className="flex-row items-center gap-3 border-b border-border dark:border-border-dark bg-primary/5 px-4 py-3.5 active:opacity-85"
+            >
+              <Image
+                source={require("../../assets/postrama-logo.png")}
+                className="h-11 w-11 rounded-full"
+              />
+              <View className="flex-1 gap-0.5">
+                <View className="flex-row items-center gap-1.5">
+                  <Text className="text-sm font-bold text-foreground dark:text-foreground-dark">
+                    Postrama
+                  </Text>
+                  <View className="flex-row items-center gap-0.5 rounded-full bg-primary/15 px-1.5 py-0.5">
+                    <Sparkles size={10} color="#fa8231" />
+                    <Text className="text-[9px] font-bold text-primary">
+                      Official
+                    </Text>
+                  </View>
+                </View>
+                <Text className="text-xs text-muted-foreground dark:text-muted-foreground-dark">
+                  Platform updates & announcements
+                </Text>
+              </View>
+            </Pressable>
+            {conversations.map((conv) => (
             <Pressable
               key={conv.id}
               onPress={() =>
@@ -193,7 +248,8 @@ export default function MessagesScreen() {
                 </View>
               </View>
             </Pressable>
-          ))
+          ))}
+          </>
         )}
       </ScrollView>
 

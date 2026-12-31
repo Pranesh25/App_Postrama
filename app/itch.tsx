@@ -90,9 +90,15 @@ export default function ItchScreen() {
           </Text>
         ) : (
           itches.map((itch) => (
-            <View
+            <Pressable
               key={itch.id}
-              className="rounded-2xl border border-border dark:border-border-dark bg-card dark:bg-card-dark p-4 gap-1.5"
+              onPress={() =>
+                router.push({
+                  pathname: "/itch/[itchId]",
+                  params: { itchId: itch.id },
+                })
+              }
+              className="rounded-2xl border border-border dark:border-border-dark bg-card dark:bg-card-dark p-4 gap-1.5 active:opacity-85"
             >
               <View className="flex-row items-center gap-2">
                 <View className="rounded-full bg-primary/15 px-2 py-0.5">
@@ -130,7 +136,7 @@ export default function ItchScreen() {
                   </Text>
                 </View>
               </View>
-            </View>
+            </Pressable>
           ))
         )}
       </ScrollView>

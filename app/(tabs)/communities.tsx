@@ -16,9 +16,11 @@ import {
   Lock,
   Plus,
   Search as SearchIcon,
+  Sparkles,
   Users,
   X,
 } from "lucide-react-native";
+import { Image } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "@/components/ui/Button";
 import {
@@ -178,6 +180,28 @@ export default function CommunitiesScreen() {
       </View>
 
       <ScrollView className="flex-1" contentContainerClassName="p-4 gap-3">
+        {/* Official Postrama Announcements (matches old_web Communities.tsx) */}
+        <Pressable
+          onPress={() => router.push("/community/postrama")}
+          className="rounded-2xl border border-primary/40 bg-primary/10 p-4 flex-row items-center gap-3 active:opacity-85"
+        >
+          <Image
+            source={require("../../assets/postrama-logo.png")}
+            className="h-11 w-11 rounded-full"
+          />
+          <View className="flex-1 gap-0.5">
+            <View className="flex-row items-center gap-1.5">
+              <Text className="text-sm font-bold text-foreground dark:text-foreground-dark">
+                Postrama Official
+              </Text>
+              <Sparkles size={13} color="#fa8231" />
+            </View>
+            <Text className="text-xs text-muted-foreground dark:text-muted-foreground-dark">
+              Official announcements & platform updates
+            </Text>
+          </View>
+        </Pressable>
+
         {isLoading ? (
           <ActivityIndicator color="#fa8231" className="py-10" />
         ) : filtered.length === 0 ? (

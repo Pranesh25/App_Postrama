@@ -8,7 +8,7 @@ import {
 } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { ArrowLeft, BookOpen, Clock } from "lucide-react-native";
+import { Archive, ArrowLeft, BookOpen, Clock, PenSquare } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "@/components/ui/Avatar";
 import { listPublishedArticles } from "@/lib/data/contentRepository";
@@ -34,19 +34,38 @@ export default function BlogScreen() {
       edges={["top", "left", "right"]}
       className="flex-1 bg-background dark:bg-background-dark"
     >
-      <View className="flex-row items-center gap-3 border-b border-border dark:border-border-dark px-4 py-3">
-        <Pressable
-          onPress={() =>
-            router.canGoBack() ? router.back() : router.replace("/(tabs)/search")
-          }
-          className="h-9 w-9 items-center justify-center rounded-full active:bg-muted dark:active:bg-muted-dark"
-        >
-          <ArrowLeft size={20} color="#fa8231" />
-        </Pressable>
-        <BookOpen size={18} color="#fa8231" />
-        <Text className="text-lg font-bold text-foreground dark:text-foreground-dark">
-          Postrama Blog
-        </Text>
+      <View className="flex-row items-center justify-between border-b border-border dark:border-border-dark px-4 py-3">
+        <View className="flex-row items-center gap-3">
+          <Pressable
+            onPress={() =>
+              router.canGoBack() ? router.back() : router.replace("/(tabs)/search")
+            }
+            className="h-9 w-9 items-center justify-center rounded-full active:bg-muted dark:active:bg-muted-dark"
+          >
+            <ArrowLeft size={20} color="#fa8231" />
+          </Pressable>
+          <BookOpen size={18} color="#fa8231" />
+          <Text className="text-lg font-bold text-foreground dark:text-foreground-dark">
+            Postrama Blog
+          </Text>
+        </View>
+
+        <View className="flex-row items-center gap-2">
+          <Pressable
+            onPress={() => router.push("/blog/archive")}
+            className="h-9 w-9 items-center justify-center rounded-full border border-border dark:border-border-dark bg-card dark:bg-card-dark active:opacity-80"
+            accessibilityLabel="Blog archive"
+          >
+            <Archive size={16} color="#94a3b8" />
+          </Pressable>
+          <Pressable
+            onPress={() => router.push("/blog/write")}
+            className="flex-row items-center gap-1.5 rounded-full bg-primary px-3.5 py-2 active:opacity-85"
+          >
+            <PenSquare size={14} color="#ffffff" />
+            <Text className="text-xs font-bold text-white">Write</Text>
+          </Pressable>
+        </View>
       </View>
 
       <ScrollView
@@ -106,7 +125,16 @@ export default function BlogScreen() {
               }
               className="rounded-2xl border border-border dark:border-border-dark bg-card dark:bg-card-dark p-4 gap-2.5 active:opacity-85"
             >
-              <View className="flex-row items-center gap-2">
+              <Pressable
+                onPress={(e) => {
+                  e.stopPropagation();
+                  router.push({
+                    pathname: "/blog/author/[username]",
+                    params: { username: article.author.username },
+                  });
+                }}
+                className="flex-row items-center gap-2 self-start"
+              >
                 <Avatar
                   size="xs"
                   src={article.author.avatar_url}
@@ -118,7 +146,7 @@ export default function BlogScreen() {
                 <Text className="text-xs text-muted-foreground dark:text-muted-foreground-dark">
                   · {formatRelativeTime(article.published_at)}
                 </Text>
-              </View>
+              </Pressable>
 
               <Text className="text-base font-bold text-foreground dark:text-foreground-dark">
                 {article.title}
