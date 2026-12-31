@@ -1,9 +1,11 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  Platform,
   Pressable,
   RefreshControl,
+  ScrollView,
   Text,
   View,
 } from "react-native";
@@ -11,10 +13,21 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import {
   AlertCircle,
+  Award,
+  BarChart3,
+  BookOpen,
+  Clapperboard,
+  Flame,
+  Lightbulb,
   LogIn,
+  MessageCircle,
+  NotebookPen,
   PenSquare,
+  Radio,
   RefreshCw,
+  Settings,
   Trophy,
+  Users,
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { PostCard } from "@/components/feed/PostCard";
@@ -31,6 +44,21 @@ import { cn } from "@/lib/utils";
 
 type FeedTab = "all" | "following" | "trending";
 
+const QUICK_NAV_ITEMS = [
+  { label: "Blog", route: "/blog", Icon: BookOpen, color: "#fa8231" },
+  { label: "Journal", route: "/journal", Icon: NotebookPen, color: "#c8a34b" },
+  { label: "Live", route: "/live", Icon: Radio, color: "#ef4444" },
+  { label: "Clips", route: "/clips", Icon: Clapperboard, color: "#fa8231" },
+  { label: "Trending", route: "/trending", Icon: Flame, color: "#f97316" },
+  { label: "Compete", route: "/compete", Icon: Trophy, color: "#eab308" },
+  { label: "Leaders", route: "/leaderboards", Icon: BarChart3, color: "#3b82f6" },
+  { label: "Badges", route: "/achievements", Icon: Award, color: "#a855f7" },
+  { label: "Itch", route: "/itch", Icon: Lightbulb, color: "#10b981" },
+  { label: "Spaces", route: "/(tabs)/communities", Icon: Users, color: "#fa8231" },
+  { label: "Chats", route: "/(tabs)/messages", Icon: MessageCircle, color: "#0ea5e9" },
+  { label: "Settings", route: "/(tabs)/settings", Icon: Settings, color: "#64748b" },
+] as const;
+
 /**
  * 1-to-1 mobile refactor of twttr-clone-central/src/pages/Feed.tsx.
  * Live Supabase feed only — honest loading, empty, and error + retry states.
@@ -41,6 +69,12 @@ export default function FeedScreen() {
   const currentUserId = user?.id ?? "";
   const [activeTab, setActiveTab] = useState<FeedTab>("all");
   const [refreshing, setRefreshing] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      document.title = "Postrama — Feed";
+    }
+  }, []);
 
   const {
     data: postsRes,
@@ -143,9 +177,14 @@ export default function FeedScreen() {
     >
       {/* Top Header */}
       <View className="flex-row items-center justify-between border-b border-border dark:border-border-dark px-4 py-3">
-        <Text className="text-xl font-bold text-foreground dark:text-foreground-dark">
-          Post<Text className="text-primary">rama</Text>
-        </Text>
+        <View className="flex-row items-center gap-2">
+          <Text className="text-xl font-bold text-foreground dark:text-foreground-dark">
+            Post<Text className="text-primary">rama</Text>
+          </Text>
+          <View className="rounded-full bg-primary/15 px-2.5 py-0.5">
+            <Text className="text-[11px] font-bold text-primary">Feed</Text>
+          </View>
+        </View>
 
         <View className="flex-row items-center gap-2">
           {!isAuthenticated ? (
@@ -164,6 +203,35 @@ export default function FeedScreen() {
             <Text className="text-xs font-semibold text-white">Post</Text>
           </Button>
         </View>
+      </View>
+
+      {/* Quick-Nav Icon Strip (Blog, Journal, Live, Clips, etc.) */}
+      <View className="border-b border-border dark:border-border-dark bg-background dark:bg-background-dark">
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+            gap: 8,
+            alignItems: "center",
+          }}
+        >
+          {QUICK_NAV_ITEMS.map(({ label, route, Icon, color }) => (
+            <Pressable
+              key={route}
+              onPress={() => router.push(route as "/blog")}
+              className="flex-row items-center gap-1.5 rounded-full border border-border dark:border-border-dark bg-card dark:bg-card-dark px-3 py-1.5 active:opacity-75"
+              accessibilityRole="link"
+              accessibilityLabel={label}
+            >
+              <Icon size={14} color={color} />
+              <Text className="text-xs font-semibold text-foreground dark:text-foreground-dark">
+                {label}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
       </View>
 
       {/* Feed Tabs */}

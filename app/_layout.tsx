@@ -99,6 +99,7 @@ function RootNavigator() {
         }}
       >
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="feed" />
         <Stack.Screen name="auth" />
         <Stack.Screen name="auth/callback" />
         <Stack.Screen name="reset-password" />
