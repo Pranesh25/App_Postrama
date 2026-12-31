@@ -188,318 +188,323 @@ export function PostCard({
   }, [mediaUrl, isVideo]);
 
   return (
-    <View className="border-b border-border dark:border-border-dark bg-background dark:bg-background-dark px-4 py-4">
-      {/* Author Row */}
-      <View className="flex-row items-start justify-between gap-3">
-        <Pressable
-          onPress={() => {
-            if (post.public_profiles?.username && onAuthorPress) {
-              onAuthorPress(post.public_profiles.username);
-            }
-          }}
-          className="flex-1 flex-row items-start gap-3 active:opacity-80"
-        >
-          <Avatar
-            src={post.public_profiles?.avatar_url}
-            fallback={
-              post.public_profiles?.display_name ||
-              post.public_profiles?.username
-            }
-          />
-          <View className="flex-1">
-            <View className="flex-row flex-wrap items-center gap-1.5">
-              <Text className="text-[15px] font-semibold text-foreground dark:text-foreground-dark">
-                {post.public_profiles?.display_name || "Postrama Member"}
-              </Text>
-              {post.public_profiles?.is_verified ? <VerifiedTick /> : null}
-              {isEarlyAdopter(post.public_profiles?.created_at) ? (
-                <EarlyAdopterBadge />
-              ) : null}
-              {isTrending ? <TrendingBadge /> : null}
-            </View>
-            <Text className="mt-0.5 text-xs text-muted-foreground dark:text-muted-foreground-dark">
+    <View
+      className="border-b border-border dark:border-border-dark bg-background dark:bg-background-dark px-4 py-3.5"
+      style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}
+    >
+      {/* Left Column: Avatar pinned on extreme left (X-style) */}
+      <Pressable
+        onPress={() => {
+          if (post.public_profiles?.username && onAuthorPress) {
+            onAuthorPress(post.public_profiles.username);
+          }
+        }}
+        className="active:opacity-80"
+        style={{ width: 40, flexShrink: 0, paddingTop: 2 }}
+      >
+        <Avatar
+          sizePx={40}
+          src={post.public_profiles?.avatar_url}
+          fallback={
+            post.public_profiles?.display_name ||
+            post.public_profiles?.username
+          }
+        />
+      </Pressable>
+
+      {/* Right Column: Header, text, fitted media, poll, actions */}
+      <View style={{ flex: 1, minWidth: 0 }}>
+        {/* Compact single-line Author Row */}
+        <View className="flex-row items-center justify-between gap-2">
+          <Pressable
+            onPress={() => {
+              if (post.public_profiles?.username && onAuthorPress) {
+                onAuthorPress(post.public_profiles.username);
+              }
+            }}
+            className="flex-1 flex-row flex-wrap items-center gap-x-1.5 gap-y-0.5 active:opacity-80"
+          >
+            <Text className="text-[15px] font-bold text-foreground dark:text-foreground-dark">
+              {post.public_profiles?.display_name || "Postrama Member"}
+            </Text>
+            {post.public_profiles?.is_verified ? <VerifiedTick /> : null}
+            {isEarlyAdopter(post.public_profiles?.created_at) ? (
+              <EarlyAdopterBadge />
+            ) : null}
+            {isTrending ? <TrendingBadge /> : null}
+            <Text className="text-[13px] text-muted-foreground dark:text-muted-foreground-dark">
               @{post.public_profiles?.username || "member"} ·{" "}
               {formatRelativeTime(post.created_at)}
             </Text>
-          </View>
-        </Pressable>
+          </Pressable>
 
-        <Pressable
-          onPress={() => setShowActions((v) => !v)}
-          className="h-8 w-8 items-center justify-center rounded-full active:bg-muted dark:active:bg-muted-dark"
-          accessibilityLabel="Post options"
-        >
-          <MoreHorizontal size={18} color="#94a3b8" />
-        </Pressable>
-      </View>
-
-      {showActions && (
-        <View className="mt-2 flex-row items-center justify-end gap-2">
-          {isOwner ? (
-            <Button variant="destructive" size="sm" onPress={handleDelete}>
-              <Trash2 size={14} color="#ffffff" />
-              <Text className="text-xs font-semibold text-white">Delete</Text>
-            </Button>
-          ) : (
-            <Button variant="outline" size="sm" onPress={handleReport}>
-              <Flag size={14} color="#ef4444" />
-              <Text className="text-xs font-medium text-foreground dark:text-foreground-dark">
-                Report
-              </Text>
-            </Button>
-          )}
+          <Pressable
+            onPress={() => setShowActions((v) => !v)}
+            className="h-7 w-7 items-center justify-center rounded-full active:bg-muted dark:active:bg-muted-dark"
+            accessibilityLabel="Post options"
+          >
+            <MoreHorizontal size={17} color="#94a3b8" />
+          </Pressable>
         </View>
-      )}
 
-      {/* Optional Title */}
-      {post.title ? (
-        <Pressable onPress={onCardPress} disabled={!onCardPress}>
-          <Text className="mt-3 text-lg font-bold text-foreground dark:text-foreground-dark">
-            {post.title}
-          </Text>
-        </Pressable>
-      ) : null}
-
-      {/* Content / Locked Post Gate */}
-      <Pressable onPress={onCardPress} disabled={!onCardPress} className="mt-2.5">
-        {isLocked ? (
-          <View className="rounded-2xl border border-featured-border bg-featured-bg p-4 gap-2">
-            <View className="flex-row items-center gap-2">
-              <Lock size={16} color="#c8a34b" />
-              <Text className="text-sm font-semibold text-featured-gold">
-                Premium Post · {post.unlock_price ?? 0} credits
-              </Text>
-            </View>
-            {post.preview_text ? (
-              <Text className="text-sm text-featured-fg leading-5">
-                {post.preview_text}
-              </Text>
+        {showActions && (
+          <View className="mt-1.5 flex-row items-center justify-end gap-2">
+            {isOwner ? (
+              <Button variant="destructive" size="sm" onPress={handleDelete}>
+                <Trash2 size={14} color="#ffffff" />
+                <Text className="text-xs font-semibold text-white">Delete</Text>
+              </Button>
             ) : (
-              <Text className="text-sm text-featured-fg/80">
-                Unlock this post to view the full content.
-              </Text>
+              <Button variant="outline" size="sm" onPress={handleReport}>
+                <Flag size={14} color="#ef4444" />
+                <Text className="text-xs font-medium text-foreground dark:text-foreground-dark">
+                  Report
+                </Text>
+              </Button>
             )}
-            <Button
-              size="sm"
-              className="mt-1 self-start bg-featured-gold"
-              onPress={() =>
-                Alert.alert(
-                  "Unlock in Phase 5",
-                  "Monetization unlocks open in an in-app browser in the monetization phase."
-                )
-              }
-            >
-              <Text className="text-xs font-bold text-black">
-                Unlock ({post.unlock_price ?? 0} credits)
-              </Text>
-            </Button>
           </View>
-        ) : (
-          <>
-            {post.content ? (
-              <RichText
-                text={translatedText ?? post.content}
-                onHashtagPress={(tag) => onTagOrMentionPress?.(`#${tag}`)}
-                onMentionPress={(u) => onTagOrMentionPress?.(`@${u}`)}
-              />
-            ) : null}
+        )}
 
-            {/* Media preview (fits natural aspect ratio — zero stretch or crop) */}
-            {mediaUrl ? (
-              isVideo ? (
-                Platform.OS === "web" ? (
+        {/* Optional Title */}
+        {post.title ? (
+          <Pressable onPress={onCardPress} disabled={!onCardPress}>
+            <Text className="mt-1 text-[16px] font-bold text-foreground dark:text-foreground-dark">
+              {post.title}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {/* Content / Locked Post Gate */}
+        <Pressable onPress={onCardPress} disabled={!onCardPress} className="mt-1">
+          {isLocked ? (
+            <View className="rounded-2xl border border-featured-border bg-featured-bg p-4 gap-2">
+              <View className="flex-row items-center gap-2">
+                <Lock size={16} color="#c8a34b" />
+                <Text className="text-sm font-semibold text-featured-gold">
+                  Premium Post · {post.unlock_price ?? 0} credits
+                </Text>
+              </View>
+              {post.preview_text ? (
+                <Text className="text-sm text-featured-fg leading-5">
+                  {post.preview_text}
+                </Text>
+              ) : (
+                <Text className="text-sm text-featured-fg/80">
+                  Unlock this post to view the full content.
+                </Text>
+              )}
+              <Button
+                size="sm"
+                className="mt-1 self-start bg-featured-gold"
+                onPress={() =>
+                  Alert.alert(
+                    "Unlock in Phase 5",
+                    "Monetization unlocks open in an in-app browser in the monetization phase."
+                  )
+                }
+              >
+                <Text className="text-xs font-bold text-black">
+                  Unlock ({post.unlock_price ?? 0} credits)
+                </Text>
+              </Button>
+            </View>
+          ) : (
+            <>
+              {post.content ? (
+                <RichText
+                  text={translatedText ?? post.content}
+                  onHashtagPress={(tag) => onTagOrMentionPress?.(`#${tag}`)}
+                  onMentionPress={(u) => onTagOrMentionPress?.(`@${u}`)}
+                />
+              ) : null}
+
+              {/* X-style Filled Media Card — hugs natural aspect ratio, zero black sidebars */}
+              {mediaUrl ? (
+                isVideo ? (
+                  Platform.OS === "web" ? (
+                    <View
+                      style={{
+                        marginTop: 10,
+                        alignSelf: "flex-start",
+                        maxWidth: "100%",
+                      }}
+                    >
+                      {React.createElement("video", {
+                        src: mediaUrl,
+                        controls: true,
+                        playsInline: true,
+                        preload: "metadata",
+                        poster: post.thumbnail_url ?? undefined,
+                        style: {
+                          display: "block",
+                          maxWidth: "100%",
+                          width: "auto",
+                          height: "auto",
+                          maxHeight: 510,
+                          borderRadius: 16,
+                          border: "1px solid #2e2c2a",
+                          backgroundColor: "#0a0a0b",
+                        },
+                      })}
+                    </View>
+                  ) : (
+                    <Pressable
+                      onPress={() =>
+                        Alert.alert(
+                          "Video playback",
+                          "Native video player (expo-video) is scheduled for the Clips/Media phase."
+                        )
+                      }
+                      className="mt-2.5 aspect-video w-full items-center justify-center overflow-hidden rounded-2xl bg-black border border-border dark:border-border-dark"
+                    >
+                      {post.thumbnail_url ? (
+                        <Image
+                          source={{ uri: post.thumbnail_url }}
+                          className="h-full w-full"
+                          resizeMode="cover"
+                        />
+                      ) : null}
+                      <View className="absolute h-14 w-14 items-center justify-center rounded-full bg-black/65">
+                        <Play size={26} color="#ffffff" fill="#ffffff" />
+                      </View>
+                    </Pressable>
+                  )
+                ) : Platform.OS === "web" ? (
                   <View
                     style={{
-                      marginTop: 12,
-                      width: "100%",
-                      maxHeight: 480,
-                      overflow: "hidden",
-                      borderRadius: 16,
-                      backgroundColor: "#000000",
-                      borderWidth: 1,
-                      borderColor: "#2e2c2a",
-                      alignItems: "center",
-                      justifyContent: "center",
+                      marginTop: 10,
+                      alignSelf: "flex-start",
+                      maxWidth: "100%",
                     }}
                   >
-                    {React.createElement("video", {
+                    {React.createElement("img", {
                       src: mediaUrl,
-                      controls: true,
-                      playsInline: true,
-                      preload: "metadata",
-                      poster: post.thumbnail_url ?? undefined,
+                      alt: post.title || "Post media",
+                      loading: "lazy",
                       style: {
-                        width: "100%",
-                        height: "auto",
-                        maxHeight: 480,
-                        objectFit: "contain",
                         display: "block",
-                        backgroundColor: "#000000",
+                        maxWidth: "100%",
+                        width: "auto",
+                        height: "auto",
+                        maxHeight: 510,
+                        borderRadius: 16,
+                        border: "1px solid #2e2c2a",
+                        backgroundColor: "#0a0a0b",
                       },
                     })}
                   </View>
                 ) : (
-                  <Pressable
-                    onPress={() =>
-                      Alert.alert(
-                        "Video playback",
-                        "Native video player (expo-video) is scheduled for the Clips/Media phase."
-                      )
-                    }
-                    className="mt-3 aspect-video w-full items-center justify-center overflow-hidden rounded-2xl bg-black border border-border dark:border-border-dark"
-                  >
-                    {post.thumbnail_url ? (
-                      <Image
-                        source={{ uri: post.thumbnail_url }}
-                        className="h-full w-full"
-                        resizeMode="cover"
-                      />
-                    ) : null}
-                    <View className="absolute h-14 w-14 items-center justify-center rounded-full bg-black/65">
-                      <Play size={26} color="#ffffff" fill="#ffffff" />
-                    </View>
-                  </Pressable>
-                )
-              ) : Platform.OS === "web" ? (
-                <View
-                  style={{
-                    marginTop: 12,
-                    width: "100%",
-                    maxHeight: 480,
-                    overflow: "hidden",
-                    borderRadius: 16,
-                    backgroundColor: "#000000",
-                    borderWidth: 1,
-                    borderColor: "#2e2c2a",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  {React.createElement("img", {
-                    src: mediaUrl,
-                    alt: post.title || "Post media",
-                    loading: "lazy",
-                    style: {
-                      width: "100%",
-                      height: "auto",
-                      maxHeight: 480,
-                      objectFit: "contain",
-                      display: "block",
-                      backgroundColor: "#000000",
-                    },
-                  })}
-                </View>
-              ) : (
-                <View
-                  style={{
-                    marginTop: 12,
-                    width: "100%",
-                    maxHeight: 480,
-                    overflow: "hidden",
-                    borderRadius: 16,
-                    backgroundColor: "#000000",
-                    borderWidth: 1,
-                    borderColor: "#2e2c2a",
-                  }}
-                >
-                  <Image
-                    source={{ uri: mediaUrl }}
+                  <View
                     style={{
-                      width: "100%",
-                      aspectRatio: mediaAspect ?? 4 / 3,
-                      maxHeight: 480,
+                      marginTop: 10,
+                      alignSelf: "flex-start",
+                      maxWidth: "100%",
+                      overflow: "hidden",
+                      borderRadius: 16,
+                      borderWidth: 1,
+                      borderColor: "#2e2c2a",
+                      backgroundColor: "#0a0a0b",
                     }}
-                    resizeMode="contain"
-                  />
-                </View>
-              )
-            ) : null}
+                  >
+                    <Image
+                      source={{ uri: mediaUrl }}
+                      style={{
+                        width: "100%",
+                        aspectRatio: mediaAspect ?? 4 / 3,
+                        maxHeight: 510,
+                      }}
+                      resizeMode="cover"
+                    />
+                  </View>
+                )
+              ) : null}
 
-            {/* Poll */}
-            {post.is_poll && (post.poll_options?.length ?? 0) >= 2 ? (
-              <Poll
-                postId={post.id}
-                options={post.poll_options ?? []}
-                votes={post.poll_votes ?? {}}
-                currentUserId={currentUserId}
-              />
-            ) : null}
-          </>
-        )}
-      </Pressable>
-
-      {/* Translate toggle */}
-      {!isLocked && post.content ? (
-        <Pressable
-          onPress={handleTranslate}
-          disabled={isTranslating}
-          className="mt-3 flex-row items-center gap-1.5 self-start active:opacity-70"
-        >
-          <Languages size={14} color="#64748b" />
-          <Text className="text-xs font-medium text-muted-foreground dark:text-muted-foreground-dark">
-            {isTranslating
-              ? "Translating..."
-              : translatedText
-                ? "Show original"
-                : "Translate"}
-          </Text>
+              {/* Poll */}
+              {post.is_poll && (post.poll_options?.length ?? 0) >= 2 ? (
+                <Poll
+                  postId={post.id}
+                  options={post.poll_options ?? []}
+                  votes={post.poll_votes ?? {}}
+                  currentUserId={currentUserId}
+                />
+              ) : null}
+            </>
+          )}
         </Pressable>
-      ) : null}
 
-      {/* Action Bar */}
-      <View className="mt-4 flex-row items-center justify-between border-t border-border dark:border-border-dark pt-3">
-        <View className="flex-row items-center gap-5">
+        {/* Translate toggle */}
+        {!isLocked && post.content ? (
           <Pressable
-            onPress={handleLike}
-            disabled={liking}
-            className="flex-row items-center gap-1.5 active:opacity-70"
+            onPress={handleTranslate}
+            disabled={isTranslating}
+            className="mt-2.5 flex-row items-center gap-1.5 self-start active:opacity-70"
           >
-            <Heart
-              size={18}
-              color={isLiked ? "#fa8231" : "#64748b"}
-              fill={isLiked ? "#fa8231" : "none"}
-            />
-            <Text
+            <Languages size={14} color="#64748b" />
+            <Text className="text-xs font-medium text-muted-foreground dark:text-muted-foreground-dark">
+              {isTranslating
+                ? "Translating..."
+                : translatedText
+                  ? "Show original"
+                  : "Translate"}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {/* Action Bar aligned under text column */}
+        <View className="mt-3 flex-row items-center justify-between pr-2">
+          <View className="flex-row items-center gap-6">
+            <Pressable
+              onPress={handleLike}
+              disabled={liking}
+              className="flex-row items-center gap-1.5 active:opacity-70"
+            >
+              <Heart
+                size={18}
+                color={isLiked ? "#fa8231" : "#64748b"}
+                fill={isLiked ? "#fa8231" : "none"}
+              />
+              <Text
+                className={cn(
+                  "text-xs font-medium",
+                  isLiked
+                    ? "text-primary"
+                    : "text-muted-foreground dark:text-muted-foreground-dark"
+                )}
+              >
+                {likesCount}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={onCommentPress}
+              className="flex-row items-center gap-1.5 active:opacity-70"
+            >
+              <MessageCircle size={18} color="#64748b" />
+              <Text className="text-xs font-medium text-muted-foreground dark:text-muted-foreground-dark">
+                {commentsCount}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={handleShare}
               className={cn(
-                "text-xs font-medium",
-                isLiked
-                  ? "text-primary"
-                  : "text-muted-foreground dark:text-muted-foreground-dark"
+                "flex-row items-center gap-1.5 active:opacity-70",
+                isBannedComm ? "opacity-40" : ""
               )}
             >
-              {likesCount}
-            </Text>
-          </Pressable>
+              <Share2 size={18} color="#64748b" />
+              <Text className="text-xs font-medium text-muted-foreground dark:text-muted-foreground-dark">
+                {sharesCount}
+              </Text>
+            </Pressable>
+          </View>
 
-          <Pressable
-            onPress={onCommentPress}
-            className="flex-row items-center gap-1.5 active:opacity-70"
-          >
-            <MessageCircle size={18} color="#64748b" />
-            <Text className="text-xs font-medium text-muted-foreground dark:text-muted-foreground-dark">
-              {commentsCount}
+          <View className="flex-row items-center gap-1">
+            <Ghost size={15} color="#64748b" />
+            <Text className="text-xs text-muted-foreground dark:text-muted-foreground-dark">
+              {formatViewCount(viewCount)}
             </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={handleShare}
-            className={cn(
-              "flex-row items-center gap-1.5 active:opacity-70",
-              isBannedComm ? "opacity-40" : ""
-            )}
-          >
-            <Share2 size={18} color="#64748b" />
-            <Text className="text-xs font-medium text-muted-foreground dark:text-muted-foreground-dark">
-              {sharesCount}
-            </Text>
-          </Pressable>
-        </View>
-
-        <View className="flex-row items-center gap-1">
-          <Ghost size={15} color="#64748b" />
-          <Text className="text-xs text-muted-foreground dark:text-muted-foreground-dark">
-            {formatViewCount(viewCount)}
-          </Text>
+          </View>
         </View>
       </View>
     </View>
