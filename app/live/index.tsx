@@ -12,17 +12,7 @@ import {
 } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
-import {
-  ArrowLeft,
-  Eye,
-  Gamepad2,
-  MapPin,
-  Music,
-  Radio,
-  Terminal,
-  Video,
-  X,
-} from "lucide-react-native";
+import { ArrowLeft, Eye, Radio, Video, X } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { Avatar } from "@/components/ui/Avatar";
@@ -44,6 +34,8 @@ const GENRES = [
 ] as const;
 
 const STUDIO_GENRES = GENRES.slice(1);
+/** Streams with no heartbeat for 45+ seconds are automatically treated as ended (no ghost LIVE cards!). */
+const STALE_STREAM_MS = 45_000;
 
 type StreamRow = {
   id: string;
@@ -54,7 +46,9 @@ type StreamRow = {
   viewer_count: number;
   total_views: number;
   is_active: boolean;
+  is_truly_live: boolean;
   started_at: string;
+  last_heartbeat_at: string | null;
   host: {
     username: string;
     display_name: string;
@@ -63,17 +57,18 @@ type StreamRow = {
 };
 
 /**
- * Bento Live Hub (combines Concept 4 Bento Live + Concept 1 Spotlight & Genres):
- * - OLED black multi-genre streaming directory
- * - Live count tiles for top genres (Gaming, Music, Coding, IRL)
- * - Working Go Live Studio modal creating real Supabase `live_streams` rooms
+ * Concept 1 — Neon Stage:
+ * - Spotlight Featured Live hero banner at top
+ * - Multi-genre filter chips
+ * - Automatic 45s heartbeat staleness filter so abruptly closed streams never linger as ghost LIVE cards
+ * - Widescreen stream grid + Go Live Studio modal
  */
 export default function LiveDirectoryScreen() {
   const queryClient = useQueryClient();
   const { user, isAuthenticated } = useAuth();
   const userId = user?.id ?? null;
   const { width } = useWindowDimensions();
-  const isWide = width >= 720;
+  const numCols = width >= 960 ? 3 : width >= 620 ? 2 : 1;
 
   const [selectedGenre, setSelectedGenre] = useState<string>("All");
   const [studioOpen, setStudioOpen] = useState(false);
@@ -90,13 +85,13 @@ export default function LiveDirectoryScreen() {
   }, []);
 
   const { data: allStreams = [], isLoading } = useQuery({
-    queryKey: ["live-streams-bento"],
+    queryKey: ["live-streams-neon"],
     queryFn: async (): Promise<StreamRow[]> => {
       if (!supabase) return [];
       const { data, error } = await supabase
         .from("live_streams")
         .select(
-          "id, user_id, title, description, category, viewer_count, total_views, is_active, started_at"
+          "id, user_id, title, description, category, viewer_count, total_views, is_active, started_at, last_heartbeat_at"
         )
         .order("is_active", { ascending: false })
         .order("started_at", { ascending: false })
@@ -124,41 +119,50 @@ export default function LiveDirectoryScreen() {
         });
       }
 
-      return data.map((r) => ({
-        id: r.id,
-        user_id: r.user_id,
-        title: r.title ?? "Untitled stream",
-        description: r.description ?? null,
-        category: r.category ?? "IRL",
-        viewer_count: r.viewer_count ?? 0,
-        total_views: r.total_views ?? 0,
-        is_active: Boolean(r.is_active),
-        started_at: r.started_at ?? new Date().toISOString(),
-        host: profMap.get(r.user_id) ?? {
-          username: "host",
-          display_name: "Creator",
-          avatar_url: null,
-        },
-      }));
+      const nowMs = Date.now();
+      return data.map((r) => {
+        const hb = r.last_heartbeat_at || r.started_at;
+        const hbMs = hb ? new Date(hb).getTime() : 0;
+        const fresh = hbMs > 0 && nowMs - hbMs <= STALE_STREAM_MS;
+        return {
+          id: r.id,
+          user_id: r.user_id,
+          title: r.title ?? "Untitled stream",
+          description: r.description ?? null,
+          category: r.category ?? "IRL",
+          viewer_count: r.viewer_count ?? 0,
+          total_views: r.total_views ?? 0,
+          is_active: Boolean(r.is_active),
+          is_truly_live: Boolean(r.is_active) && fresh,
+          started_at: r.started_at ?? new Date().toISOString(),
+          last_heartbeat_at: r.last_heartbeat_at ?? null,
+          host: profMap.get(r.user_id) ?? {
+            username: "host",
+            display_name: "Creator",
+            avatar_url: null,
+          },
+        };
+      });
     },
-    refetchInterval: 15000,
+    refetchInterval: 10000,
   });
 
-  const activeStreams = useMemo(
-    () => allStreams.filter((s) => s.is_active),
+  const liveNow = useMemo(
+    () => allStreams.filter((s) => s.is_truly_live),
     [allStreams]
   );
 
   const filteredStreams = useMemo(() => {
-    if (selectedGenre === "All") return allStreams;
-    const g = selectedGenre.toLowerCase();
-    return allStreams.filter((s) => s.category.toLowerCase() === g);
+    const base =
+      selectedGenre === "All"
+        ? allStreams
+        : allStreams.filter(
+            (s) => s.category.toLowerCase() === selectedGenre.toLowerCase()
+          );
+    return base.sort((a, b) => Number(b.is_truly_live) - Number(a.is_truly_live));
   }, [allStreams, selectedGenre]);
 
-  const featured = activeStreams[0] ?? allStreams[0] ?? null;
-
-  const liveCountFor = (genre: string) =>
-    activeStreams.filter((s) => s.category.toLowerCase() === genre.toLowerCase()).length;
+  const featured = liveNow[0] ?? filteredStreams[0] ?? null;
 
   const openGoLiveStudio = () => {
     if (!isAuthenticated || !userId) {
@@ -178,6 +182,7 @@ export default function LiveDirectoryScreen() {
     setStarting(true);
     setStudioError(null);
     try {
+      const nowIso = new Date().toISOString();
       const { data, error } = await supabase
         .from("live_streams")
         .insert({
@@ -188,8 +193,8 @@ export default function LiveDirectoryScreen() {
           is_active: true,
           viewer_count: 1,
           total_views: 1,
-          started_at: new Date().toISOString(),
-          last_heartbeat_at: new Date().toISOString(),
+          started_at: nowIso,
+          last_heartbeat_at: nowIso,
         })
         .select("id")
         .single();
@@ -198,7 +203,7 @@ export default function LiveDirectoryScreen() {
       setStudioOpen(false);
       setStreamTitle("");
       setStreamDesc("");
-      await queryClient.invalidateQueries({ queryKey: ["live-streams-bento"] });
+      await queryClient.invalidateQueries({ queryKey: ["live-streams-neon"] });
       router.push({
         pathname: "/live/[streamId]",
         params: { streamId: data.id },
@@ -210,12 +215,12 @@ export default function LiveDirectoryScreen() {
     }
   };
 
-  const featuredGenreTiles = [
-    { name: "Gaming", Icon: Gamepad2, color: "#fa8231" },
-    { name: "Music", Icon: Music, color: "#c8a34b" },
-    { name: "Coding", Icon: Terminal, color: "#6ee7b7" },
-    { name: "IRL", Icon: MapPin, color: "#60a5fa" },
-  ];
+  const cardWidthStyle =
+    numCols === 3
+      ? { width: "31.8%" as const }
+      : numCols === 2
+        ? { width: "48.6%" as const }
+        : { width: "100%" as const };
 
   return (
     <SafeAreaView
@@ -233,7 +238,7 @@ export default function LiveDirectoryScreen() {
           alignItems: "center",
         }}
       >
-        <View style={{ width: "100%", maxWidth: 1020, gap: 16 }}>
+        <View style={{ width: "100%", maxWidth: 1060, gap: 16 }}>
           {/* Header */}
           <View
             style={{
@@ -308,211 +313,165 @@ export default function LiveDirectoryScreen() {
             </Pressable>
           </View>
 
-          {/* Bento Live Top Row */}
-          <View style={{ flexDirection: isWide ? "row" : "column", gap: 12 }}>
-            {/* Spotlight Stage Tile */}
-            <Pressable
-              onPress={() => {
-                if (featured) {
-                  router.push({
-                    pathname: "/live/[streamId]",
-                    params: { streamId: featured.id },
-                  });
-                } else {
-                  openGoLiveStudio();
-                }
-              }}
-              style={{
-                flex: 1.4,
-                minHeight: 196,
-                borderRadius: 22,
+          {/* Concept 1: Spotlight Featured Hero Banner */}
+          <Pressable
+            onPress={() => {
+              if (featured) {
+                router.push({
+                  pathname: "/live/[streamId]",
+                  params: { streamId: featured.id },
+                });
+              } else {
+                openGoLiveStudio();
+              }
+            }}
+            style={({ pressed }) => [
+              {
+                minHeight: 220,
+                borderRadius: 24,
                 borderWidth: 1.4,
-                borderColor: "#2e2c2a",
+                borderColor: featured?.is_truly_live
+                  ? "rgba(250,130,49,0.55)"
+                  : "#2e2c2a",
                 backgroundColor: "#131315",
-                padding: 18,
+                padding: 22,
                 justifyContent: "space-between",
-                gap: 12,
+                gap: 16,
+              },
+              pressed && { opacity: 0.9 },
+            ]}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
               }}
             >
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                  borderRadius: 999,
+                  backgroundColor: featured?.is_truly_live ? "#ef4444" : "#262523",
+                  paddingHorizontal: 11,
+                  paddingVertical: 4,
+                }}
+              >
+                <View
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: 4,
+                    backgroundColor: featured?.is_truly_live ? "#ffffff" : "#9e9890",
+                  }}
+                />
+                <Text style={{ fontSize: 11, fontWeight: "900", color: "#ffffff", letterSpacing: 0.5 }}>
+                  {featured?.is_truly_live ? "LIVE SPOTLIGHT" : "NEON STAGE"}
+                </Text>
+              </View>
+
+              {featured ? (
                 <View
                   style={{
                     flexDirection: "row",
                     alignItems: "center",
-                    gap: 6,
+                    gap: 5,
                     borderRadius: 999,
-                    backgroundColor: featured?.is_active ? "#ef4444" : "#262523",
+                    backgroundColor: "rgba(0,0,0,0.75)",
+                    borderWidth: 1,
+                    borderColor: "rgba(255,255,255,0.16)",
                     paddingHorizontal: 10,
                     paddingVertical: 4,
                   }}
                 >
-                  <View
-                    style={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: 3,
-                      backgroundColor: featured?.is_active ? "#ffffff" : "#9e9890",
-                    }}
-                  />
-                  <Text style={{ fontSize: 10.5, fontWeight: "900", color: "#ffffff" }}>
-                    {featured?.is_active ? "LIVE NOW" : "STAGE READY"}
+                  <Eye size={13} color="#ffffff" />
+                  <Text style={{ fontSize: 11.5, fontWeight: "800", color: "#ffffff" }}>
+                    {featured.is_truly_live ? featured.viewer_count : featured.total_views}
                   </Text>
                 </View>
+              ) : (
+                <Text style={{ fontSize: 11.5, fontWeight: "700", color: "#c8a34b" }}>
+                  {liveNow.length} live right now
+                </Text>
+              )}
+            </View>
 
-                {featured ? (
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 4,
-                      borderRadius: 999,
-                      backgroundColor: "rgba(0,0,0,0.7)",
-                      paddingHorizontal: 9,
-                      paddingVertical: 4,
-                    }}
-                  >
-                    <Eye size={12} color="#ffffff" />
-                    <Text style={{ fontSize: 11, fontWeight: "800", color: "#ffffff" }}>
-                      {featured.is_active ? featured.viewer_count : featured.total_views}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-
-              {featured ? (
-                <View style={{ gap: 4 }}>
-                  <Text style={{ fontSize: 20, fontWeight: "900", color: "#ffffff" }}>
+            {featured ? (
+              <View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
+                <View style={{ flex: 1, minWidth: 200, gap: 6 }}>
+                  <Text style={{ fontSize: 24, fontWeight: "900", color: "#ffffff", letterSpacing: -0.3 }}>
                     {featured.title}
                   </Text>
-                  <Text style={{ fontSize: 12.5, color: "#c8a34b", fontWeight: "700" }}>
+                  <Text style={{ fontSize: 13, color: "#d6d0c6" }}>
                     @{featured.host.username} · {featured.category} ·{" "}
                     {formatRelativeTime(featured.started_at)}
                   </Text>
                 </View>
-              ) : (
-                <View style={{ gap: 6 }}>
-                  <Text style={{ fontSize: 20, fontWeight: "900", color: "#ffffff" }}>
-                    No one is live yet
-                  </Text>
-                  <Text style={{ fontSize: 13, color: "#9e9890", lineHeight: 19 }}>
-                    Be the first creator on stage today — Gaming, Music, Coding, Art, IRL, or Talk Shows.
-                  </Text>
-                </View>
-              )}
-            </Pressable>
 
-            {/* Right Column: Go Live Studio + Live Stats */}
-            <View style={{ flex: 1, gap: 12 }}>
-              <Pressable
-                onPress={openGoLiveStudio}
-                style={({ pressed }) => [
-                  {
-                    flex: 1,
-                    borderRadius: 20,
-                    borderWidth: 1.4,
-                    borderColor: "rgba(250,130,49,0.5)",
-                    backgroundColor: "rgba(250,130,49,0.1)",
-                    padding: 16,
-                    justifyContent: "space-between",
-                    gap: 8,
-                  },
-                  pressed && { opacity: 0.85 },
-                ]}
-              >
-                <Text style={{ fontSize: 10.5, fontWeight: "800", color: "#fa8231", letterSpacing: 0.7 }}>
-                  CREATOR STUDIO
-                </Text>
-                <View>
-                  <Text style={{ fontSize: 18, fontWeight: "900", color: "#ffffff" }}>
-                    Go Live Now ✦
-                  </Text>
-                  <Text style={{ fontSize: 12, color: "#d6d0c6", marginTop: 2 }}>
-                    Pick a genre, turn on your camera & chat live.
-                  </Text>
-                </View>
-              </Pressable>
-
-              <View
-                style={{
-                  borderRadius: 18,
-                  borderWidth: 1.2,
-                  borderColor: "#2e2c2a",
-                  backgroundColor: "#131315",
-                  padding: 14,
-                  flexDirection: "row",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                }}
-              >
-                <View>
-                  <Text style={{ fontSize: 10, fontWeight: "800", color: "#9e9890", letterSpacing: 0.6 }}>
-                    ACTIVE STREAMS
-                  </Text>
-                  <Text style={{ fontSize: 22, fontWeight: "900", color: "#ef4444" }}>
-                    {activeStreams.length} live
-                  </Text>
-                </View>
-                <View style={{ alignItems: "flex-end" }}>
-                  <Text style={{ fontSize: 10, fontWeight: "800", color: "#9e9890", letterSpacing: 0.6 }}>
-                    REPLAYS
-                  </Text>
-                  <Text style={{ fontSize: 22, fontWeight: "900", color: "#c8a34b" }}>
-                    {Math.max(0, allStreams.length - activeStreams.length)}
+                <View
+                  style={{
+                    borderRadius: 999,
+                    backgroundColor: featured.is_truly_live ? "#fa8231" : "#262523",
+                    paddingHorizontal: 18,
+                    paddingVertical: 9,
+                  }}
+                >
+                  <Text style={{ fontSize: 12.5, fontWeight: "800", color: "#ffffff" }}>
+                    {featured.is_truly_live ? "Watch Live →" : "Open Room →"}
                   </Text>
                 </View>
               </View>
-            </View>
-          </View>
+            ) : (
+              <View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
+                <View style={{ flex: 1, minWidth: 220, gap: 6 }}>
+                  <Text style={{ fontSize: 24, fontWeight: "900", color: "#ffffff", letterSpacing: -0.3 }}>
+                    Your stage is waiting
+                  </Text>
+                  <Text style={{ fontSize: 13.5, color: "#9e9890", lineHeight: 20 }}>
+                    Stream Gaming, Music, Coding, Art, IRL, or Talk Shows live with real-time chat.
+                  </Text>
+                </View>
 
-          {/* 4 Bento Genre Tiles */}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-            {featuredGenreTiles.map(({ name, Icon, color }) => {
-              const count = liveCountFor(name);
-              const active = selectedGenre === name;
-              return (
-                <Pressable
-                  key={name}
-                  onPress={() => setSelectedGenre(active ? "All" : name)}
+                <View
                   style={{
-                    flexGrow: 1,
-                    minWidth: 120,
-                    borderRadius: 16,
-                    borderWidth: 1.2,
-                    borderColor: active ? color : "#2e2c2a",
-                    backgroundColor: active ? `${color}1A` : "#131315",
-                    padding: 12,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 10,
+                    borderRadius: 999,
+                    backgroundColor: "#fa8231",
+                    paddingHorizontal: 20,
+                    paddingVertical: 10,
                   }}
                 >
-                  <Icon size={18} color={color} />
-                  <View>
-                    <Text style={{ fontSize: 13, fontWeight: "800", color: "#f5f0e6" }}>
-                      {name}
-                    </Text>
-                    <Text style={{ fontSize: 10.5, fontWeight: "700", color }}>
-                      {count} live
-                    </Text>
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
+                  <Text style={{ fontSize: 13, fontWeight: "800", color: "#ffffff" }}>
+                    Start Streaming ●
+                  </Text>
+                </View>
+              </View>
+            )}
+          </Pressable>
 
-          {/* All Genre Chips */}
+          {/* Genre Filter Chips */}
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ flexDirection: "row", gap: 7 }}
+            contentContainerStyle={{ flexDirection: "row", gap: 8 }}
           >
             {GENRES.map((g) => {
               const active = selectedGenre === g;
+              const count =
+                g === "All"
+                  ? liveNow.length
+                  : liveNow.filter(
+                      (s) => s.category.toLowerCase() === g.toLowerCase()
+                    ).length;
               return (
                 <Pressable
                   key={g}
                   onPress={() => setSelectedGenre(g)}
                   style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 5,
                     borderRadius: 999,
                     borderWidth: 1.2,
                     borderColor: active ? "#fa8231" : "#2e2c2a",
@@ -530,12 +489,17 @@ export default function LiveDirectoryScreen() {
                   >
                     {g}
                   </Text>
+                  {count > 0 ? (
+                    <Text style={{ fontSize: 10.5, fontWeight: "900", color: "#ef4444" }}>
+                      {count}
+                    </Text>
+                  ) : null}
                 </Pressable>
               );
             })}
           </ScrollView>
 
-          {/* Streams Grid */}
+          {/* Live Stream Cards Grid */}
           {isLoading ? (
             <ActivityIndicator color="#fa8231" style={{ paddingVertical: 40 }} />
           ) : filteredStreams.length === 0 ? (
@@ -546,7 +510,7 @@ export default function LiveDirectoryScreen() {
                 borderStyle: "dashed",
                 borderColor: "#2e2c2a",
                 backgroundColor: "#0e0e10",
-                padding: 40,
+                padding: 44,
                 alignItems: "center",
                 gap: 8,
               }}
@@ -555,28 +519,17 @@ export default function LiveDirectoryScreen() {
               <Text style={{ fontSize: 14.5, fontWeight: "800", color: "#f5f0e6" }}>
                 No streams in {selectedGenre}
               </Text>
-              <Pressable
-                onPress={openGoLiveStudio}
-                style={{
-                  marginTop: 4,
-                  borderRadius: 999,
-                  backgroundColor: "#fa8231",
-                  paddingHorizontal: 18,
-                  paddingVertical: 8,
-                }}
-              >
-                <Text style={{ fontSize: 12.5, fontWeight: "800", color: "#ffffff" }}>
-                  Start the first stream ✦
-                </Text>
-              </Pressable>
+              <Text style={{ fontSize: 12.5, color: "#9e9890" }}>
+                Streams disappear automatically if a creator disconnects.
+              </Text>
             </View>
           ) : (
             <View
               style={{
                 flexDirection: "row",
                 flexWrap: "wrap",
-                justifyContent: isWide ? "space-between" : "flex-start",
-                rowGap: 14,
+                justifyContent: numCols === 1 ? "flex-start" : "space-between",
+                rowGap: 16,
               }}
             >
               {filteredStreams.map((stream) => (
@@ -589,8 +542,8 @@ export default function LiveDirectoryScreen() {
                     })
                   }
                   style={({ pressed }) => [
+                    cardWidthStyle,
                     {
-                      width: isWide ? "48.6%" : "100%",
                       borderRadius: 18,
                       borderWidth: 1.2,
                       borderColor: "#2e2c2a",
@@ -602,7 +555,8 @@ export default function LiveDirectoryScreen() {
                 >
                   <View
                     style={{
-                      height: 140,
+                      width: "100%",
+                      aspectRatio: 16 / 9,
                       backgroundColor: "#0a0a0b",
                       alignItems: "center",
                       justifyContent: "center",
@@ -611,24 +565,23 @@ export default function LiveDirectoryScreen() {
                   >
                     <Radio
                       size={32}
-                      color={stream.is_active ? "#ef4444" : "#52525b"}
+                      color={stream.is_truly_live ? "#ef4444" : "#52525b"}
                     />
                     <View
                       style={{
                         position: "absolute",
                         top: 10,
                         left: 10,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 5,
                         borderRadius: 999,
-                        backgroundColor: stream.is_active ? "#ef4444" : "rgba(0,0,0,0.75)",
+                        backgroundColor: stream.is_truly_live
+                          ? "#ef4444"
+                          : "rgba(0,0,0,0.75)",
                         paddingHorizontal: 9,
                         paddingVertical: 3,
                       }}
                     >
                       <Text style={{ fontSize: 10, fontWeight: "900", color: "#ffffff" }}>
-                        {stream.is_active ? "LIVE" : "REPLAY"}
+                        {stream.is_truly_live ? "LIVE" : "REPLAY"}
                       </Text>
                     </View>
                     <View
@@ -647,7 +600,7 @@ export default function LiveDirectoryScreen() {
                     >
                       <Eye size={11} color="#ffffff" />
                       <Text style={{ fontSize: 10.5, fontWeight: "800", color: "#ffffff" }}>
-                        {stream.is_active ? stream.viewer_count : stream.total_views}
+                        {stream.is_truly_live ? stream.viewer_count : stream.total_views}
                       </Text>
                     </View>
                   </View>
@@ -668,7 +621,7 @@ export default function LiveDirectoryScreen() {
                     <View style={{ flex: 1, gap: 2 }}>
                       <Text
                         numberOfLines={1}
-                        style={{ fontSize: 14, fontWeight: "800", color: "#ffffff" }}
+                        style={{ fontSize: 13.5, fontWeight: "800", color: "#ffffff" }}
                       >
                         {stream.title}
                       </Text>
