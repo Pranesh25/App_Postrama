@@ -13,6 +13,7 @@ export interface PublicProfile {
   hero_image_url?: string | null;
   location?: string | null;
   username_changed_at?: string | null;
+  deletion_scheduled_at?: string | null;
   social_links?: SocialLinks | null;
   followers_count?: number;
   following_count?: number;

@@ -208,6 +208,22 @@ export async function updateUserProfile(
   return null;
 }
 
+export async function scheduleAccountDeletion(userId: string): Promise<string> {
+  const target = new Date();
+  target.setMonth(target.getMonth() + 4);
+  const iso = target.toISOString();
+  await runLive(() =>
+    sbUpdateProfile(userId, { deletion_scheduled_at: iso })
+  );
+  return iso;
+}
+
+export async function cancelAccountDeletion(userId: string): Promise<void> {
+  await runLive(() =>
+    sbUpdateProfile(userId, { deletion_scheduled_at: null })
+  );
+}
+
 export async function fetchUserPreferences(
   userId: string | null = null
 ): Promise<UserPreferences> {

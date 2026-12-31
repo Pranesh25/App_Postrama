@@ -13,7 +13,7 @@ import {
 export default function PrivacyScreen() {
   return (
     <LegalPageShell>
-      <LegalTitle title="Privacy Policy" updated="Last updated: May 2026" />
+      <LegalTitle title="Privacy Policy" updated="Last updated: December 2026" />
 
       <LegalSection title="1. Information We Collect">
         <LegalParagraph>
@@ -167,14 +167,22 @@ export default function PrivacyScreen() {
         </LegalParagraph>
       </LegalSection>
 
-      <LegalSection title="9. Data Retention">
+      <LegalSection title="9. Data Retention & Account Deletion">
         <LegalParagraph>
           We retain your personal data for as long as your account is active or
           as needed to provide you platform services. Transaction records are
           securely retained for a minimum window as required by applicable
-          financial regulations and tax laws. You may request deletion of your
-          account and associated data at any time, subject to legal data
-          retention frameworks.
+          financial regulations and tax laws.
+        </LegalParagraph>
+        <LegalParagraph>
+          When you request to delete your account from{" "}
+          <Strong>Settings → Account</Strong>, your account enters a{" "}
+          <Strong>4-month recovery period</Strong>. During those 4 months, we
+          retain your account information and content in case you decide to
+          return and cancel the deletion. You can cancel your deletion request at
+          any time during this window. Once the 4-month period expires, your
+          account and associated personal data are permanently deleted, except
+          where retention is required by law.
         </LegalParagraph>
       </LegalSection>
 

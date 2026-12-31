@@ -46,7 +46,7 @@ export async function sbGetCurrentUser(): Promise<CurrentUserContext> {
 
   const { data: profile } = await client
     .from("profiles")
-    .select("id, username, display_name, avatar_url, bio, location, created_at, posting_banned_until, username_changed_at")
+    .select("id, username, display_name, avatar_url, bio, location, created_at, posting_banned_until, username_changed_at, deletion_scheduled_at")
     .eq("id", user.id)
     .maybeSingle();
 
@@ -60,6 +60,7 @@ export async function sbGetCurrentUser(): Promise<CurrentUserContext> {
     created_at: string;
     posting_banned_until?: string | null;
     username_changed_at?: string | null;
+    deletion_scheduled_at?: string | null;
   } | null;
 
   return {
@@ -74,6 +75,7 @@ export async function sbGetCurrentUser(): Promise<CurrentUserContext> {
           location: p.location ?? null,
           created_at: p.created_at,
           username_changed_at: p.username_changed_at ?? null,
+          deletion_scheduled_at: p.deletion_scheduled_at ?? null,
         }
       : null,
     tier: "free",
@@ -553,7 +555,13 @@ export async function sbToggleFollow(
 
 export async function sbUpdateProfile(
   userId: string,
-  updates: { display_name?: string; username?: string; bio?: string; location?: string }
+  updates: {
+    display_name?: string;
+    username?: string;
+    bio?: string;
+    location?: string;
+    deletion_scheduled_at?: string | null;
+  }
 ): Promise<void> {
   const client = requireClient();
   const { error } = await client

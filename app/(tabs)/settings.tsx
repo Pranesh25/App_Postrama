@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Alert,
+  Animated,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -16,6 +18,7 @@ import {
   ArrowLeft,
   AtSign,
   Bell,
+  Check,
   Download,
   ExternalLink,
   Lock,
@@ -23,6 +26,7 @@ import {
   LogOut,
   Save,
   Shield,
+  Trash2,
   User as UserIcon,
   X,
 } from "lucide-react-native";
@@ -31,8 +35,10 @@ import Svg, { Circle, Path } from "react-native-svg";
 import { DoodleLoader } from "@/components/ui/DoodleLoader";
 import { supabase } from "@/integrations/supabase/client";
 import {
+  cancelAccountDeletion,
   fetchUserPreferences,
   saveUserPreferences,
+  scheduleAccountDeletion,
   updateUserProfile,
 } from "@/lib/data/postRepository";
 import type { UserPreferences } from "@/lib/data/types";
@@ -68,6 +74,12 @@ export default function SettingsScreen() {
   const { user, isAuthenticated, signOut, refreshUser } = useAuth();
   const [tab, setTab] = useState<SettingsTab>("profile");
   const [saving, setSaving] = useState(false);
+  const [savedFlash, setSavedFlash] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deletingAction, setDeletingAction] = useState(false);
+  const saveScale = useRef(new Animated.Value(1)).current;
+  const saveRingTilt = useRef(new Animated.Value(0)).current;
+  const USE_NATIVE_DRIVER = Platform.OS !== "web";
   const [exporting, setExporting] = useState(false);
   const [authInfo, setAuthInfo] = useState<{
     email: string | null;
@@ -187,6 +199,34 @@ export default function SettingsScreen() {
       await refreshUser();
       await queryClient.invalidateQueries({ queryKey: ["profile-detail"] });
       await queryClient.invalidateQueries({ queryKey: ["pilot-posts"] });
+      setSavedFlash(true);
+      Animated.sequence([
+        Animated.spring(saveScale, {
+          toValue: 1.08,
+          friction: 4,
+          tension: 260,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        Animated.spring(saveScale, {
+          toValue: 1,
+          friction: 5,
+          tension: 220,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+      ]).start();
+      Animated.sequence([
+        Animated.timing(saveRingTilt, {
+          toValue: 1,
+          duration: 180,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        Animated.spring(saveRingTilt, {
+          toValue: 0,
+          friction: 5,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+      ]).start();
+      setTimeout(() => setSavedFlash(false), 2500);
       setNotice({
         kind: "ok",
         text: handleChanged
@@ -243,6 +283,61 @@ export default function SettingsScreen() {
       setExporting(false);
     }
   };
+
+  const handleScheduleDeletion = async () => {
+    if (!user?.id) return;
+    setDeletingAction(true);
+    setNotice(null);
+    try {
+      const targetIso = await scheduleAccountDeletion(user.id);
+      await refreshUser();
+      setDeleteModalOpen(false);
+      const dt = new Date(targetIso).toLocaleDateString(undefined, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      });
+      setNotice({
+        kind: "ok",
+        text: `Deletion scheduled for ${dt}. You can cancel anytime within 4 months.`,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Could not schedule deletion.",
+      });
+    } finally {
+      setDeletingAction(false);
+    }
+  };
+
+  const handleCancelDeletion = async () => {
+    if (!user?.id) return;
+    setDeletingAction(true);
+    setNotice(null);
+    try {
+      await cancelAccountDeletion(user.id);
+      await refreshUser();
+      setNotice({
+        kind: "ok",
+        text: "Account deletion cancelled. Welcome back!",
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Could not cancel deletion.",
+      });
+    } finally {
+      setDeletingAction(false);
+    }
+  };
+
+  const scheduledDeleteDate = (() => {
+    const raw = user?.profile?.deletion_scheduled_at;
+    if (!raw) return null;
+    const dt = new Date(raw);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  })();
 
   const handleSignOut = async () => {
     if (Platform.OS === "web") {
@@ -803,42 +898,103 @@ export default function SettingsScreen() {
                         />
                       </View>
 
-                      {/* Save button with offset gold shadow */}
-                      <View style={{ position: "relative", marginTop: 4 }}>
-                        <View
-                          pointerEvents="none"
-                          style={{
-                            position: "absolute",
-                            top: 2,
-                            left: 2,
-                            right: -2,
-                            bottom: -2,
-                            borderRadius: 999,
-                            backgroundColor: "#c8a34b",
-                          }}
-                        />
+                      {/* Option B: Animated Scribble-Ring Save button (turns green when saved) */}
+                      <Animated.View
+                        style={{
+                          alignSelf: "center",
+                          marginTop: 8,
+                          transform: [
+                            { scale: saveScale },
+                            {
+                              rotate: saveRingTilt.interpolate({
+                                inputRange: [0, 1],
+                                outputRange: ["0deg", "-2.5deg"],
+                              }),
+                            },
+                          ],
+                        }}
+                      >
                         <Pressable
                           onPress={() => void handleSaveProfile()}
                           disabled={saving}
-                          style={({ pressed }) => [
-                            {
-                              flexDirection: "row",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              gap: 8,
-                              borderRadius: 999,
-                              backgroundColor: "#fa8231",
-                              paddingVertical: 12,
-                            },
-                            pressed && { opacity: 0.88 },
-                          ]}
+                          onPressIn={() => {
+                            Animated.spring(saveScale, {
+                              toValue: 0.94,
+                              useNativeDriver: USE_NATIVE_DRIVER,
+                            }).start();
+                          }}
+                          onPressOut={() => {
+                            Animated.spring(saveScale, {
+                              toValue: 1,
+                              friction: 4,
+                              useNativeDriver: USE_NATIVE_DRIVER,
+                            }).start();
+                          }}
+                          style={{
+                            position: "relative",
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            gap: 8,
+                            borderRadius: 999,
+                            backgroundColor: savedFlash
+                              ? "rgba(16,185,129,0.18)"
+                              : "#0a0a0b",
+                            paddingHorizontal: 32,
+                            paddingVertical: 13,
+                            minWidth: 196,
+                          }}
                         >
-                          <Save size={15} color="#ffffff" />
-                          <Text style={{ fontSize: 14, fontWeight: "800", color: "#ffffff" }}>
-                            {saving ? "Saving..." : "Save Changes ✦"}
+                          <Svg
+                            viewBox="0 0 200 54"
+                            preserveAspectRatio="none"
+                            pointerEvents="none"
+                            style={{
+                              position: "absolute",
+                              top: -2,
+                              left: -2,
+                              right: -2,
+                              bottom: -2,
+                              width: "102%",
+                              height: "108%",
+                            }}
+                          >
+                            <Path
+                              d="M28 5 C84 1 142 2 174 7 C194 11 196 38 170 47 C124 52 58 51 24 46 C4 42 4 11 32 6"
+                              fill="none"
+                              stroke={savedFlash ? "#10b981" : "#fa8231"}
+                              strokeWidth={2.2}
+                              strokeLinecap="round"
+                            />
+                            <Path
+                              d="M32 7 C88 3 138 4 168 9"
+                              fill="none"
+                              stroke={savedFlash ? "#6ee7b7" : "#c8a34b"}
+                              strokeWidth={1.4}
+                              strokeDasharray="7 5"
+                              strokeLinecap="round"
+                            />
+                          </Svg>
+                          {savedFlash ? (
+                            <Check size={16} color="#6ee7b7" strokeWidth={2.6} />
+                          ) : (
+                            <Save size={15} color="#fa8231" />
+                          )}
+                          <Text
+                            style={{
+                              fontSize: 14,
+                              fontWeight: "800",
+                              color: savedFlash ? "#6ee7b7" : "#f5f0e6",
+                            }}
+                          >
+                            {saving
+                              ? "Saving..."
+                              : savedFlash
+                                ? "Saved ✓"
+                                : "Save changes"}
                           </Text>
                         </Pressable>
-                      </View>
+                      </Animated.View>
                     </View>
                   )
                 ) : tab === "notifications" && prefs ? (
@@ -1001,6 +1157,80 @@ export default function SettingsScreen() {
                       </Pressable>
                     ) : null}
 
+                    {/* Delete Account (4-month retention window) */}
+                    {isAuthenticated ? (
+                      scheduledDeleteDate ? (
+                        <View
+                          style={{
+                            borderRadius: 16,
+                            borderWidth: 1.2,
+                            borderColor: "rgba(239,68,68,0.45)",
+                            backgroundColor: "rgba(239,68,68,0.09)",
+                            padding: 14,
+                            gap: 10,
+                          }}
+                        >
+                          <View style={{ gap: 3 }}>
+                            <Text style={{ fontSize: 13.5, fontWeight: "800", color: "#fca5a5" }}>
+                              Deletion scheduled
+                            </Text>
+                            <Text style={{ fontSize: 12, lineHeight: 17, color: "#e8dec8" }}>
+                              Your data is kept for 4 months in case you come back, and will be
+                              permanently deleted on{" "}
+                              {scheduledDeleteDate.toLocaleDateString(undefined, {
+                                month: "short",
+                                day: "numeric",
+                                year: "numeric",
+                              })}
+                              .
+                            </Text>
+                          </View>
+                          <Pressable
+                            onPress={() => void handleCancelDeletion()}
+                            disabled={deletingAction}
+                            style={{
+                              alignSelf: "flex-start",
+                              borderRadius: 999,
+                              backgroundColor: "#10b981",
+                              paddingHorizontal: 16,
+                              paddingVertical: 8,
+                            }}
+                          >
+                            <Text style={{ fontSize: 12.5, fontWeight: "800", color: "#ffffff" }}>
+                              {deletingAction ? "Cancelling..." : "Cancel deletion & keep account"}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      ) : (
+                        <Pressable
+                          onPress={() => setDeleteModalOpen(true)}
+                          style={({ pressed }) => [
+                            {
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 10,
+                              borderRadius: 14,
+                              borderWidth: 1.2,
+                              borderColor: "rgba(239,68,68,0.38)",
+                              backgroundColor: "#0a0a0b",
+                              padding: 13,
+                            },
+                            pressed && { opacity: 0.8 },
+                          ]}
+                        >
+                          <Trash2 size={16} color="#fca5a5" />
+                          <View style={{ flex: 1 }}>
+                            <Text style={{ fontSize: 13.5, fontWeight: "700", color: "#fca5a5" }}>
+                              Delete account
+                            </Text>
+                            <Text style={{ fontSize: 11.5, color: "#9e9890" }}>
+                              Retained for 4 months in case you return, then deleted permanently
+                            </Text>
+                          </View>
+                        </Pressable>
+                      )
+                    ) : null}
+
                     {/* Quick Links */}
                     <View style={{ gap: 6 }}>
                       <Text style={{ fontSize: 12, fontWeight: "700", color: "#b8b2a8" }}>
@@ -1050,6 +1280,81 @@ export default function SettingsScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* Delete Account Confirmation Modal (4-month recovery window) */}
+      <Modal
+        visible={deleteModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!deletingAction) setDeleteModalOpen(false);
+        }}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(0,0,0,0.82)",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 20,
+          }}
+        >
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 400,
+              borderRadius: 22,
+              borderWidth: 1.4,
+              borderColor: "rgba(239,68,68,0.45)",
+              backgroundColor: "#131315",
+              padding: 18,
+              gap: 12,
+            }}
+          >
+            <Text style={{ fontSize: 17, fontWeight: "800", color: "#f5f0e6" }}>
+              Delete your account?
+            </Text>
+            <Text style={{ fontSize: 13, lineHeight: 19, color: "#b8b2a8" }}>
+              We will keep your account and data for{" "}
+              <Text style={{ fontWeight: "800", color: "#c8a34b" }}>4 months</Text>{" "}
+              in case you decide to come back. After 4 months, your account and all
+              associated information will be permanently deleted.
+            </Text>
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 10, marginTop: 4 }}>
+              <Pressable
+                onPress={() => setDeleteModalOpen(false)}
+                disabled={deletingAction}
+                style={{
+                  borderRadius: 999,
+                  borderWidth: 1,
+                  borderColor: "#2e2c2a",
+                  paddingHorizontal: 16,
+                  paddingVertical: 9,
+                }}
+              >
+                <Text style={{ fontSize: 12.5, fontWeight: "600", color: "#c8c2b8" }}>
+                  Keep account
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void handleScheduleDeletion()}
+                disabled={deletingAction}
+                style={{
+                  borderRadius: 999,
+                  backgroundColor: "#ef4444",
+                  paddingHorizontal: 16,
+                  paddingVertical: 9,
+                  opacity: deletingAction ? 0.65 : 1,
+                }}
+              >
+                <Text style={{ fontSize: 12.5, fontWeight: "800", color: "#ffffff" }}>
+                  {deletingAction ? "Scheduling..." : "Delete account"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
