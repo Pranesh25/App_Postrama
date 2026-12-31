@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Platform, Pressable, Text, TextInput, View } from "react-native";
 import {
   AlignCenter,
   AlignLeft,
@@ -45,6 +45,52 @@ const TEXT_COLORS = [
 ];
 
 const HEADING_OPTIONS = ["P", "H1", "H2", "H3", "H4", "H5"] as const;
+type HeadingOpt = (typeof HEADING_OPTIONS)[number];
+
+type ActiveFormats = {
+  block: HeadingOpt | "BLOCKQUOTE" | "PRE" | "UL" | "OL";
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  ul: boolean;
+  ol: boolean;
+  align: "left" | "center" | "right";
+};
+
+const DEFAULT_FORMATS: ActiveFormats = {
+  block: "P",
+  bold: false,
+  italic: false,
+  underline: false,
+  strike: false,
+  ul: false,
+  ol: false,
+  align: "left",
+};
+
+type SlashCommand = {
+  id: string;
+  label: string;
+  hint: string;
+  keywords: string;
+};
+
+const SLASH_COMMANDS: SlashCommand[] = [
+  { id: "p", label: "Text", hint: "Normal paragraph", keywords: "text p paragraph normal" },
+  { id: "h1", label: "Heading 1", hint: "Big section title", keywords: "h1 heading title 1" },
+  { id: "h2", label: "Heading 2", hint: "Medium section heading", keywords: "h2 heading subtitle 2" },
+  { id: "h3", label: "Heading 3", hint: "Subheading", keywords: "h3 heading 3" },
+  { id: "h4", label: "Heading 4", hint: "Small heading", keywords: "h4 heading 4" },
+  { id: "h5", label: "Heading 5", hint: "Uppercase label heading", keywords: "h5 heading 5 label" },
+  { id: "ul", label: "Bullet List", hint: "Simple dotted list", keywords: "bullet list ul dots" },
+  { id: "ol", label: "Numbered List", hint: "Ordered 1, 2, 3 list", keywords: "number ordered list ol 123" },
+  { id: "quote", label: "Blockquote", hint: "Highlight a quote", keywords: "quote blockquote callout" },
+  { id: "code", label: "Code Block", hint: "Monospace code snippet", keywords: "code snippet pre block" },
+  { id: "hr", label: "Divider", hint: "Dashed horizontal rule", keywords: "divider line hr separator" },
+  { id: "img", label: "Image", hint: "Upload an image", keywords: "image photo picture upload" },
+  { id: "yt", label: "YouTube", hint: "Embed a YouTube video", keywords: "youtube video embed" },
+];
 
 type RichBlogEditorProps = {
   value: string;
@@ -129,7 +175,42 @@ const EDITOR_CSS = `
   border-radius: 14px;
   margin: 0.8rem 0;
 }
+.postrama-tb-btn {
+  height: 32px;
+  min-width: 32px;
+  padding: 0 7px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: #f5f0e6;
+  font-size: 12.5px;
+  font-weight: 800;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.postrama-tb-btn:hover {
+  background: rgba(255,255,255,0.08);
+}
+.postrama-tb-btn.active {
+  background: rgba(250,130,49,0.22);
+  border-color: #fa8231;
+  color: #fa8231;
+}
 `;
+
+export function ensureRichEditorStyles() {
+  if (Platform.OS !== "web" || typeof document === "undefined") return;
+  let style = document.getElementById("postrama-rich-editor-css") as HTMLStyleElement | null;
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "postrama-rich-editor-css";
+    document.head.appendChild(style);
+  }
+  style.textContent = EDITOR_CSS;
+}
 
 function parseYouTubeId(url: string): string | null {
   const m = url.match(
@@ -138,82 +219,245 @@ function parseYouTubeId(url: string): string | null {
   return m ? m[1] : null;
 }
 
-export function ensureRichEditorStyles() {
-  if (Platform.OS !== "web" || typeof document === "undefined") return;
-  if (document.getElementById("postrama-rich-editor-css")) return;
-  const style = document.createElement("style");
-  style.id = "postrama-rich-editor-css";
-  style.textContent = EDITOR_CSS;
-  document.head.appendChild(style);
-}
-
 /**
- * Rich WYSIWYG Blog Editor (inspired by old_web WysiwygEditor.tsx):
- * H1–H5, Bold, Italic, Underline, Strikethrough, Inline/Block Code,
- * Highlight & Text Color pickers, Alignment, Lists, Blockquote, Divider,
- * Link, Image upload, YouTube embed, Undo/Redo.
+ * Rich WYSIWYG Blog Editor:
+ * - Active formatting indicators (H1–H5, P, Bold, Italic, Underline, Strike, Lists, Quote, Align)
+ * - Stable caret & selection preservation (never jumps to top on Enter or toolbar click!)
+ * - Working Highlight & Text Color swatches (onMouseDown preventDefault + saved Range + <mark>)
+ * - Slash `/` command menu (filter with typing, Arrow keys + Enter + Esc, or click)
+ * - Wrapped 2-row toolbar so every button is visible on desktop without horizontal scrolling
  */
 export function RichBlogEditor({
   value,
   onChange,
   userId,
   minHeight = 420,
-  placeholder = "Start writing your story… Use the toolbar above for H1–H5, bold, italic, quotes, code, images & more.",
+  placeholder = "Start writing… Type / for commands (H1–H5, lists, quote, code, image & more).",
 }: RichBlogEditorProps) {
   const editorRef = useRef<HTMLDivElement | null>(null);
+  const savedRangeRef = useRef<Range | null>(null);
+  const lastEmittedRef = useRef<string | null>(null);
+
+  const [activeFormats, setActiveFormats] = useState<ActiveFormats>(DEFAULT_FORMATS);
   const [showHighlightMenu, setShowHighlightMenu] = useState(false);
   const [showColorMenu, setShowColorMenu] = useState(false);
   const [uploadingImg, setUploadingImg] = useState(false);
 
-  // Inject editor stylesheet once on web
+  // Slash command menu state
+  const [slashOpen, setSlashOpen] = useState(false);
+  const [slashQuery, setSlashQuery] = useState("");
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashCoords, setSlashCoords] = useState<{ top: number; left: number }>({
+    top: 52,
+    left: 20,
+  });
+
   useEffect(() => {
     ensureRichEditorStyles();
   }, []);
 
-  // Sync external initial value (e.g. when loading an existing article to edit)
+  // Only push external `value` into DOM (e.g. initial load of saved article) — NEVER overwrite while typing!
   useEffect(() => {
     if (Platform.OS !== "web") return;
     const el = editorRef.current;
     if (!el) return;
-    if (el.innerHTML !== value) {
-      el.innerHTML = value || "";
-    }
+    if (value === lastEmittedRef.current) return;
+    el.innerHTML = value || "";
+    lastEmittedRef.current = value || "";
   }, [value]);
 
-  const emitChange = () => {
+  const emitChange = useCallback(() => {
     const el = editorRef.current;
     if (!el) return;
-    onChange(el.innerHTML);
-  };
+    const html = el.innerHTML;
+    lastEmittedRef.current = html;
+    onChange(html);
+  }, [onChange]);
 
-  const exec = (cmd: string, arg?: string) => {
-    if (Platform.OS !== "web" || typeof document === "undefined") return;
-    editorRef.current?.focus();
-    document.execCommand(cmd, false, arg);
-    emitChange();
-  };
-
-  const applyHeading = (h: (typeof HEADING_OPTIONS)[number]) => {
-    exec("formatBlock", h === "P" ? "<p>" : `<${h.toLowerCase()}>`);
-  };
-
-  const handleLink = () => {
+  const saveSelection = useCallback(() => {
     if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const el = editorRef.current;
+    const sel = window.getSelection();
+    if (!el || !sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (el.contains(range.commonAncestorContainer)) {
+      savedRangeRef.current = range.cloneRange();
+    }
+  }, []);
+
+  const restoreSelection = useCallback(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const el = editorRef.current;
+    if (!el) return;
+    el.focus();
+    const sel = window.getSelection();
+    if (sel && savedRangeRef.current && el.contains(savedRangeRef.current.commonAncestorContainer)) {
+      sel.removeAllRanges();
+      sel.addRange(savedRangeRef.current);
+    }
+  }, []);
+
+  const syncActiveFormats = useCallback(() => {
+    if (Platform.OS !== "web" || typeof document === "undefined" || typeof window === "undefined") {
+      return;
+    }
+    const el = editorRef.current;
+    const sel = window.getSelection();
+    if (!el || !sel || sel.rangeCount === 0) return;
+    const node = sel.anchorNode;
+    if (!node || !el.contains(node)) return;
+
+    saveSelection();
+
+    // Detect closest block element
+    let cur: Node | null = node.nodeType === 1 ? node : node.parentNode;
+    let block: ActiveFormats["block"] = "P";
+    let inUl = false;
+    let inOl = false;
+    while (cur && cur !== el) {
+      const tag = (cur as HTMLElement).tagName?.toUpperCase();
+      if (tag === "UL") inUl = true;
+      if (tag === "OL") inOl = true;
+      if (
+        block === "P" &&
+        (tag === "H1" ||
+          tag === "H2" ||
+          tag === "H3" ||
+          tag === "H4" ||
+          tag === "H5" ||
+          tag === "BLOCKQUOTE" ||
+          tag === "PRE")
+      ) {
+        block = tag as ActiveFormats["block"];
+      }
+      cur = cur.parentNode;
+    }
+    if (inOl) block = "OL";
+    else if (inUl) block = "UL";
+
+    let align: ActiveFormats["align"] = "left";
+    try {
+      if (document.queryCommandState("justifyCenter")) align = "center";
+      else if (document.queryCommandState("justifyRight")) align = "right";
+    } catch {
+      align = "left";
+    }
+
+    const safeState = (cmd: string) => {
+      try {
+        return document.queryCommandState(cmd);
+      } catch {
+        return false;
+      }
+    };
+
+    setActiveFormats({
+      block,
+      bold: safeState("bold"),
+      italic: safeState("italic"),
+      underline: safeState("underline"),
+      strike: safeState("strikeThrough"),
+      ul: inUl || safeState("insertUnorderedList"),
+      ol: inOl || safeState("insertOrderedList"),
+      align,
+    });
+  }, [saveSelection]);
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof document === "undefined") return;
+    const onSel = () => syncActiveFormats();
+    document.addEventListener("selectionchange", onSel);
+    return () => document.removeEventListener("selectionchange", onSel);
+  }, [syncActiveFormats]);
+
+  const exec = useCallback(
+    (cmd: string, arg?: string) => {
+      if (Platform.OS !== "web" || typeof document === "undefined") return;
+      restoreSelection();
+      document.execCommand(cmd, false, arg);
+      emitChange();
+      syncActiveFormats();
+    },
+    [restoreSelection, emitChange, syncActiveFormats]
+  );
+
+  const applyHeading = useCallback(
+    (h: HeadingOpt) => {
+      exec("formatBlock", h === "P" ? "<p>" : `<${h.toLowerCase()}>`);
+    },
+    [exec]
+  );
+
+  const applyHighlight = useCallback(
+    (color: string) => {
+      if (Platform.OS !== "web" || typeof document === "undefined" || typeof window === "undefined") {
+        return;
+      }
+      restoreSelection();
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+        const range = sel.getRangeAt(0);
+        if (color === "transparent") {
+          document.execCommand("hiliteColor", false, "transparent");
+          document.execCommand("removeFormat", false);
+        } else {
+          // Wrap cleanly in <mark> so color is crisp & consistent on OLED black
+          const ok = document.execCommand("hiliteColor", false, color);
+          if (!ok) {
+            const mark = document.createElement("mark");
+            mark.style.backgroundColor = color;
+            mark.style.color = "#111111";
+            try {
+              range.surroundContents(mark);
+            } catch {
+              const frag = range.extractContents();
+              mark.appendChild(frag);
+              range.insertNode(mark);
+            }
+          } else {
+            // Also force dark readable text inside highlighted span
+            document.execCommand("foreColor", false, "#111111");
+          }
+        }
+      } else if (color !== "transparent") {
+        document.execCommand("hiliteColor", false, color);
+        document.execCommand("foreColor", false, "#111111");
+      }
+      emitChange();
+      syncActiveFormats();
+      setShowHighlightMenu(false);
+    },
+    [restoreSelection, emitChange, syncActiveFormats]
+  );
+
+  const applyTextColor = useCallback(
+    (color: string) => {
+      exec("foreColor", color);
+      setShowColorMenu(false);
+    },
+    [exec]
+  );
+
+  const handleLink = useCallback(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    saveSelection();
     const url = window.prompt("Enter URL (https://...)");
     if (!url || !url.trim()) return;
     const safeUrl = url.trim().startsWith("http") ? url.trim() : `https://${url.trim()}`;
     exec("createLink", safeUrl);
-  };
+  }, [saveSelection, exec]);
 
-  const handleCodeBlock = () => {
+  const handleCodeBlock = useCallback(() => {
     if (Platform.OS !== "web" || typeof document === "undefined") return;
-    editorRef.current?.focus();
+    restoreSelection();
     document.execCommand("insertHTML", false, "<pre><code>// your code here</code></pre><p><br></p>");
     emitChange();
-  };
+    syncActiveFormats();
+  }, [restoreSelection, emitChange, syncActiveFormats]);
 
-  const handleYouTube = () => {
+  const handleYouTube = useCallback(() => {
     if (Platform.OS !== "web" || typeof window === "undefined") return;
+    saveSelection();
     const url = window.prompt("Paste a YouTube video URL:");
     if (!url) return;
     const id = parseYouTubeId(url.trim());
@@ -221,14 +465,18 @@ export function RichBlogEditor({
       window.alert("Could not find a YouTube video ID in that URL.");
       return;
     }
-    exec(
+    restoreSelection();
+    document.execCommand(
       "insertHTML",
+      false,
       `<iframe src="https://www.youtube.com/embed/${id}" allowfullscreen></iframe><p><br></p>`
     );
-  };
+    emitChange();
+  }, [saveSelection, restoreSelection, emitChange]);
 
-  const handleInsertImage = () => {
+  const handleInsertImage = useCallback(() => {
     if (Platform.OS !== "web" || typeof document === "undefined") return;
+    saveSelection();
     const input = document.createElement("input");
     input.type = "file";
     input.accept = "image/jpeg,image/png,image/webp,image/gif";
@@ -237,7 +485,11 @@ export function RichBlogEditor({
       if (!file) return;
       if (!userId) {
         const url = window.prompt("Sign in to upload, or paste an image URL:");
-        if (url) exec("insertImage", url.trim());
+        if (url) {
+          restoreSelection();
+          document.execCommand("insertImage", false, url.trim());
+          emitChange();
+        }
         return;
       }
       setUploadingImg(true);
@@ -247,7 +499,9 @@ export function RichBlogEditor({
           uri: URL.createObjectURL(file),
           kind: "image",
         });
-        exec("insertImage", uploaded.url);
+        restoreSelection();
+        document.execCommand("insertImage", false, uploaded.url);
+        emitChange();
       } catch (err) {
         window.alert(err instanceof Error ? err.message : "Could not upload image.");
       } finally {
@@ -255,9 +509,111 @@ export function RichBlogEditor({
       }
     };
     input.click();
+  }, [saveSelection, restoreSelection, emitChange, userId]);
+
+  const filteredSlashCommands = useMemo(() => {
+    const q = slashQuery.trim().toLowerCase();
+    if (!q) return SLASH_COMMANDS;
+    return SLASH_COMMANDS.filter(
+      (c) =>
+        c.label.toLowerCase().includes(q) ||
+        c.keywords.includes(q) ||
+        c.hint.toLowerCase().includes(q)
+    );
+  }, [slashQuery]);
+
+  // Detect `/...` trigger right before caret
+  const checkSlashTrigger = useCallback(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const el = editorRef.current;
+    const sel = window.getSelection();
+    if (!el || !sel || sel.rangeCount === 0 || !sel.isCollapsed) {
+      setSlashOpen(false);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    const node = range.startContainer;
+    if (!el.contains(node) || node.nodeType !== 3) {
+      setSlashOpen(false);
+      return;
+    }
+    const before = (node.textContent || "").slice(0, range.startOffset);
+    const match = before.match(/(?:^|\s)\/([a-zA-Z0-9]*)$/);
+    if (match) {
+      const rect = range.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      setSlashCoords({
+        top: Math.max(40, rect.bottom - box.top + 8),
+        left: Math.max(12, Math.min(rect.left - box.left, Math.max(12, box.width - 250))),
+      });
+      setSlashQuery(match[1] || "");
+      setSlashIndex(0);
+      setSlashOpen(true);
+    } else {
+      setSlashOpen(false);
+    }
+  }, []);
+
+  const runSlashCommand = useCallback(
+    (cmdId: string) => {
+      if (Platform.OS !== "web" || typeof window === "undefined") return;
+      restoreSelection();
+      // Remove the `/query` trigger text before running the command
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        const node = range.startContainer;
+        if (node.nodeType === 3) {
+          const text = node.textContent || "";
+          const before = text.slice(0, range.startOffset);
+          const match = before.match(/(?:^|(\s))(\/[a-zA-Z0-9]*)$/);
+          if (match) {
+            const triggerLen = match[2].length;
+            const start = range.startOffset - triggerLen;
+            range.setStart(node, Math.max(0, start));
+            range.deleteContents();
+            savedRangeRef.current = range.cloneRange();
+          }
+        }
+      }
+      setSlashOpen(false);
+      setSlashQuery("");
+
+      if (cmdId === "p") applyHeading("P");
+      else if (cmdId === "h1") applyHeading("H1");
+      else if (cmdId === "h2") applyHeading("H2");
+      else if (cmdId === "h3") applyHeading("H3");
+      else if (cmdId === "h4") applyHeading("H4");
+      else if (cmdId === "h5") applyHeading("H5");
+      else if (cmdId === "ul") exec("insertUnorderedList");
+      else if (cmdId === "ol") exec("insertOrderedList");
+      else if (cmdId === "quote") exec("formatBlock", "<blockquote>");
+      else if (cmdId === "code") handleCodeBlock();
+      else if (cmdId === "hr") exec("insertHorizontalRule");
+      else if (cmdId === "img") handleInsertImage();
+      else if (cmdId === "yt") handleYouTube();
+    },
+    [restoreSelection, applyHeading, exec, handleCodeBlock, handleInsertImage, handleYouTube]
+  );
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!slashOpen || filteredSlashCommands.length === 0) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setSlashIndex((i) => (i + 1) % filteredSlashCommands.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setSlashIndex((i) => (i - 1 + filteredSlashCommands.length) % filteredSlashCommands.length);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const picked = filteredSlashCommands[slashIndex] ?? filteredSlashCommands[0];
+      if (picked) runSlashCommand(picked.id);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      setSlashOpen(false);
+    }
   };
 
-  // Native fallback (clean multiline input)
   if (Platform.OS !== "web") {
     return (
       <TextInput
@@ -282,45 +638,42 @@ export function RichBlogEditor({
     );
   }
 
-  const toolBtn = (
+  // Native HTML <button> with onMouseDown preventDefault so editor NEVER loses focus/selection!
+  const tbBtn = (
     key: string,
-    label: string,
-    onPress: () => void,
-    node: React.ReactNode
-  ) => (
-    <Pressable
-      key={key}
-      accessibilityLabel={label}
-      onPress={onPress}
-      style={({ pressed }) => [
-        {
-          height: 32,
-          minWidth: 32,
-          paddingHorizontal: 6,
-          borderRadius: 8,
-          borderWidth: 1,
-          borderColor: "transparent",
-          alignItems: "center",
-          justifyContent: "center",
+    title: string,
+    isActive: boolean,
+    onAction: () => void,
+    child: React.ReactNode
+  ) =>
+    React.createElement(
+      "button",
+      {
+        key,
+        type: "button",
+        title,
+        "aria-label": title,
+        "aria-pressed": isActive,
+        className: `postrama-tb-btn${isActive ? " active" : ""}`,
+        onMouseDown: (ev: React.MouseEvent) => {
+          ev.preventDefault();
+          onAction();
         },
-        pressed && { backgroundColor: "rgba(250,130,49,0.18)", borderColor: "#fa8231" },
-      ]}
-    >
-      {node}
-    </Pressable>
-  );
+      },
+      child
+    );
 
-  const divider = (key: string) => (
-    <View
-      key={key}
-      style={{
+  const sep = (key: string) =>
+    React.createElement("span", {
+      key,
+      style: {
+        display: "inline-block",
         width: 1,
-        height: 20,
+        height: 18,
         backgroundColor: "#2e2c2a",
-        marginHorizontal: 3,
-      }}
-    />
-  );
+        margin: "0 4px",
+      },
+    });
 
   return (
     <View
@@ -329,132 +682,139 @@ export function RichBlogEditor({
         borderWidth: 1.4,
         borderColor: "#2e2c2a",
         backgroundColor: "#0a0a0b",
-        overflow: "hidden",
+        position: "relative",
+        overflow: "visible",
       }}
     >
-      {/* Rich Formatting Toolbar */}
+      {/* Wrapped 2-Row Rich Toolbar (every button visible without horizontal scroll!) */}
       <View
         style={{
           borderBottomWidth: 1,
           borderBottomColor: "#262523",
           backgroundColor: "#131315",
-          paddingHorizontal: 8,
-          paddingVertical: 7,
+          borderTopLeftRadius: 19,
+          borderTopRightRadius: 19,
+          paddingHorizontal: 10,
+          paddingVertical: 8,
           gap: 6,
         }}
       >
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 2 }}
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            rowGap: 4,
+            columnGap: 2,
+          }}
         >
-          {/* Undo / Redo */}
-          {toolBtn("undo", "Undo", () => exec("undo"), <Undo2 size={15} color="#c8c2b8" />)}
-          {toolBtn("redo", "Redo", () => exec("redo"), <Redo2 size={15} color="#c8c2b8" />)}
-          {divider("d0")}
+          {tbBtn("undo", "Undo", false, () => exec("undo"), React.createElement(Undo2, { size: 15, color: "#c8c2b8" }))}
+          {tbBtn("redo", "Redo", false, () => exec("redo"), React.createElement(Redo2, { size: 15, color: "#c8c2b8" }))}
+          {sep("d0")}
 
-          {/* Headings: P, H1, H2, H3, H4, H5 */}
           {HEADING_OPTIONS.map((h) =>
-            toolBtn(
+            tbBtn(
               h,
               h === "P" ? "Normal text" : `Heading ${h[1]}`,
+              activeFormats.block === h,
               () => applyHeading(h),
-              <Text
-                style={{
-                  fontSize: h === "P" ? 12 : 12.5,
-                  fontWeight: "900",
-                  color: h === "P" ? "#9e9890" : "#f5f0e6",
-                }}
-              >
-                {h}
-              </Text>
+              h
             )
           )}
-          {divider("d1")}
+          {sep("d1")}
 
-          {/* Inline styles */}
-          {toolBtn("bold", "Bold", () => exec("bold"), <Bold size={15} color="#f5f0e6" />)}
-          {toolBtn("italic", "Italic", () => exec("italic"), <Italic size={15} color="#f5f0e6" />)}
-          {toolBtn("underline", "Underline", () => exec("underline"), <Underline size={15} color="#f5f0e6" />)}
-          {toolBtn("strike", "Strikethrough", () => exec("strikeThrough"), <Strikethrough size={15} color="#f5f0e6" />)}
-          {divider("d2")}
+          {tbBtn("bold", "Bold", activeFormats.bold, () => exec("bold"), React.createElement(Bold, { size: 15, color: activeFormats.bold ? "#fa8231" : "#f5f0e6" }))}
+          {tbBtn("italic", "Italic", activeFormats.italic, () => exec("italic"), React.createElement(Italic, { size: 15, color: activeFormats.italic ? "#fa8231" : "#f5f0e6" }))}
+          {tbBtn("underline", "Underline", activeFormats.underline, () => exec("underline"), React.createElement(Underline, { size: 15, color: activeFormats.underline ? "#fa8231" : "#f5f0e6" }))}
+          {tbBtn("strike", "Strikethrough", activeFormats.strike, () => exec("strikeThrough"), React.createElement(Strikethrough, { size: 15, color: activeFormats.strike ? "#fa8231" : "#f5f0e6" }))}
+          {sep("d2")}
 
-          {/* Highlight & Text Color */}
-          {toolBtn(
+          {tbBtn(
             "highlight",
             "Highlight color",
+            showHighlightMenu,
             () => {
+              saveSelection();
               setShowHighlightMenu((v) => !v);
               setShowColorMenu(false);
             },
-            <Highlighter size={15} color={showHighlightMenu ? "#fa8231" : "#fff3a0"} />
+            React.createElement(Highlighter, { size: 15, color: showHighlightMenu ? "#fa8231" : "#fff3a0" })
           )}
-          {toolBtn(
+          {tbBtn(
             "color",
             "Text color",
+            showColorMenu,
             () => {
+              saveSelection();
               setShowColorMenu((v) => !v);
               setShowHighlightMenu(false);
             },
-            <Palette size={15} color={showColorMenu ? "#fa8231" : "#c8a34b"} />
+            React.createElement(Palette, { size: 15, color: showColorMenu ? "#fa8231" : "#c8a34b" })
           )}
-          {divider("d3")}
+          {sep("d3")}
 
-          {/* Alignment */}
-          {toolBtn("left", "Align left", () => exec("justifyLeft"), <AlignLeft size={15} color="#c8c2b8" />)}
-          {toolBtn("center", "Align center", () => exec("justifyCenter"), <AlignCenter size={15} color="#c8c2b8" />)}
-          {toolBtn("right", "Align right", () => exec("justifyRight"), <AlignRight size={15} color="#c8c2b8" />)}
-          {divider("d4")}
+          {tbBtn("left", "Align left", activeFormats.align === "left", () => exec("justifyLeft"), React.createElement(AlignLeft, { size: 15, color: activeFormats.align === "left" ? "#fa8231" : "#c8c2b8" }))}
+          {tbBtn("center", "Align center", activeFormats.align === "center", () => exec("justifyCenter"), React.createElement(AlignCenter, { size: 15, color: activeFormats.align === "center" ? "#fa8231" : "#c8c2b8" }))}
+          {tbBtn("right", "Align right", activeFormats.align === "right", () => exec("justifyRight"), React.createElement(AlignRight, { size: 15, color: activeFormats.align === "right" ? "#fa8231" : "#c8c2b8" }))}
+          {sep("d4")}
 
-          {/* Lists & Blocks */}
-          {toolBtn("ul", "Bullet list", () => exec("insertUnorderedList"), <List size={15} color="#f5f0e6" />)}
-          {toolBtn("ol", "Numbered list", () => exec("insertOrderedList"), <ListOrdered size={15} color="#f5f0e6" />)}
-          {toolBtn("quote", "Blockquote", () => exec("formatBlock", "<blockquote>"), <Quote size={15} color="#fa8231" />)}
-          {toolBtn("code", "Code block", handleCodeBlock, <Code size={15} color="#c8a34b" />)}
-          {toolBtn("hr", "Divider", () => exec("insertHorizontalRule"), <Minus size={15} color="#c8c2b8" />)}
-          {divider("d5")}
+          {tbBtn("ul", "Bullet list", activeFormats.ul, () => exec("insertUnorderedList"), React.createElement(List, { size: 15, color: activeFormats.ul ? "#fa8231" : "#f5f0e6" }))}
+          {tbBtn("ol", "Numbered list", activeFormats.ol, () => exec("insertOrderedList"), React.createElement(ListOrdered, { size: 15, color: activeFormats.ol ? "#fa8231" : "#f5f0e6" }))}
+          {tbBtn("quote", "Blockquote", activeFormats.block === "BLOCKQUOTE", () => exec("formatBlock", "<blockquote>"), React.createElement(Quote, { size: 15, color: activeFormats.block === "BLOCKQUOTE" ? "#fa8231" : "#c8c2b8" }))}
+          {tbBtn("code", "Code block", activeFormats.block === "PRE", handleCodeBlock, React.createElement(Code, { size: 15, color: activeFormats.block === "PRE" ? "#fa8231" : "#c8a34b" }))}
+          {tbBtn("hr", "Divider", false, () => exec("insertHorizontalRule"), React.createElement(Minus, { size: 15, color: "#c8c2b8" }))}
+          {sep("d5")}
 
-          {/* Inserts */}
-          {toolBtn("link", "Insert link", handleLink, <Link2 size={15} color="#fa8231" />)}
-          {toolBtn(
-            "img",
-            "Insert image",
-            handleInsertImage,
-            <ImagePlus size={15} color={uploadingImg ? "#fa8231" : "#6ee7b7"} />
-          )}
-          {toolBtn("yt", "Embed YouTube", handleYouTube, <Youtube size={15} color="#fca5a5" />)}
-        </ScrollView>
+          {tbBtn("link", "Insert link", false, handleLink, React.createElement(Link2, { size: 15, color: "#fa8231" }))}
+          {tbBtn("img", "Insert image", uploadingImg, handleInsertImage, React.createElement(ImagePlus, { size: 15, color: uploadingImg ? "#fa8231" : "#6ee7b7" }))}
+          {tbBtn("yt", "Embed YouTube", false, handleYouTube, React.createElement(Youtube, { size: 15, color: "#fca5a5" }))}
+        </View>
 
-        {/* Highlight Color Swatches Row */}
+        {/* Highlight Color Swatches Row (onMouseDown preventDefault preserves selection!) */}
         {showHighlightMenu ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, paddingTop: 2 }}>
             <Text style={{ fontSize: 11, fontWeight: "700", color: "#9e9890" }}>Highlight:</Text>
-            {HIGHLIGHT_COLORS.map((c) => (
-              <Pressable
-                key={c.value}
-                onPress={() => {
-                  exec("hiliteColor", c.value);
-                  setShowHighlightMenu(false);
-                }}
-                style={{
+            {HIGHLIGHT_COLORS.map((c) =>
+              React.createElement("button", {
+                key: c.value,
+                type: "button",
+                title: c.label,
+                onMouseDown: (ev: React.MouseEvent) => {
+                  ev.preventDefault();
+                  applyHighlight(c.value);
+                },
+                style: {
                   width: 22,
                   height: 22,
                   borderRadius: 11,
                   backgroundColor: c.value,
-                  borderWidth: 1.2,
-                  borderColor: "#2e2c2a",
-                }}
-              />
-            ))}
-            <Pressable
-              onPress={() => {
-                exec("hiliteColor", "transparent");
-                setShowHighlightMenu(false);
-              }}
-              style={{ paddingHorizontal: 8, paddingVertical: 2 }}
-            >
-              <Text style={{ fontSize: 11, fontWeight: "700", color: "#9e9890" }}>Clear</Text>
-            </Pressable>
+                  border: "1.5px solid #2e2c2a",
+                  cursor: "pointer",
+                  padding: 0,
+                },
+              })
+            )}
+            {React.createElement(
+              "button",
+              {
+                type: "button",
+                onMouseDown: (ev: React.MouseEvent) => {
+                  ev.preventDefault();
+                  applyHighlight("transparent");
+                },
+                style: {
+                  background: "transparent",
+                  border: "1px solid #2e2c2a",
+                  borderRadius: 999,
+                  color: "#9e9890",
+                  fontSize: 11,
+                  fontWeight: 700,
+                  padding: "2px 8px",
+                  cursor: "pointer",
+                },
+              },
+              "Clear"
+            )}
           </View>
         ) : null}
 
@@ -462,42 +822,144 @@ export function RichBlogEditor({
         {showColorMenu ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, paddingTop: 2 }}>
             <Text style={{ fontSize: 11, fontWeight: "700", color: "#9e9890" }}>Text:</Text>
-            {TEXT_COLORS.map((c) => (
-              <Pressable
-                key={c.value}
-                onPress={() => {
-                  exec("foreColor", c.value);
-                  setShowColorMenu(false);
-                }}
-                style={{
+            {TEXT_COLORS.map((c) =>
+              React.createElement("button", {
+                key: c.value,
+                type: "button",
+                title: c.label,
+                onMouseDown: (ev: React.MouseEvent) => {
+                  ev.preventDefault();
+                  applyTextColor(c.value);
+                },
+                style: {
                   width: 22,
                   height: 22,
                   borderRadius: 11,
                   backgroundColor: c.value,
-                  borderWidth: 1.2,
-                  borderColor: "#2e2c2a",
-                }}
-              />
-            ))}
+                  border: "1.5px solid #2e2c2a",
+                  cursor: "pointer",
+                  padding: 0,
+                },
+              })
+            )}
           </View>
         ) : null}
       </View>
 
-      {/* Editable WYSIWYG Canvas */}
-      {React.createElement("div", {
-        ref: editorRef,
-        contentEditable: true,
-        suppressContentEditableWarning: true,
-        className: "postrama-rich-editor",
-        "data-placeholder": placeholder,
-        onInput: emitChange,
-        onBlur: emitChange,
-        style: {
-          minHeight,
-          padding: 20,
-          backgroundColor: "#0a0a0b",
-        },
-      })}
+      {/* Editable WYSIWYG Canvas + Slash Command Menu */}
+      <View style={{ position: "relative" }}>
+        {React.createElement("div", {
+          ref: editorRef,
+          contentEditable: true,
+          suppressContentEditableWarning: true,
+          className: "postrama-rich-editor",
+          "data-placeholder": placeholder,
+          onInput: () => {
+            emitChange();
+            saveSelection();
+            syncActiveFormats();
+            checkSlashTrigger();
+          },
+          onKeyUp: () => {
+            saveSelection();
+            syncActiveFormats();
+            checkSlashTrigger();
+          },
+          onMouseUp: () => {
+            saveSelection();
+            syncActiveFormats();
+            checkSlashTrigger();
+          },
+          onKeyDown: handleKeyDown,
+          onBlur: () => {
+            emitChange();
+            setTimeout(() => setSlashOpen(false), 180);
+          },
+          style: {
+            minHeight,
+            padding: 20,
+            backgroundColor: "#0a0a0b",
+            borderBottomLeftRadius: 19,
+            borderBottomRightRadius: 19,
+          },
+        })}
+
+        {/* Floating Slash `/` Command Menu */}
+        {slashOpen && filteredSlashCommands.length > 0 ? (
+          <View
+            style={{
+              position: "absolute",
+              top: slashCoords.top,
+              left: slashCoords.left,
+              width: 244,
+              maxHeight: 280,
+              borderRadius: 16,
+              borderWidth: 1.4,
+              borderColor: "#c8a34b",
+              backgroundColor: "#131315",
+              padding: 6,
+              zIndex: 50,
+              overflow: "scroll",
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 10,
+                fontWeight: "800",
+                color: "#9e9890",
+                letterSpacing: 0.7,
+                paddingHorizontal: 8,
+                paddingVertical: 4,
+              }}
+            >
+              COMMANDS (↑↓ · ENTER · ESC)
+            </Text>
+            {filteredSlashCommands.map((cmd, idx) => {
+              const selected = idx === slashIndex;
+              return React.createElement(
+                "button",
+                {
+                  key: cmd.id,
+                  type: "button",
+                  onMouseEnter: () => setSlashIndex(idx),
+                  onMouseDown: (ev: React.MouseEvent) => {
+                    ev.preventDefault();
+                    runSlashCommand(cmd.id);
+                  },
+                  style: {
+                    width: "100%",
+                    textAlign: "left",
+                    border: "none",
+                    borderRadius: 10,
+                    backgroundColor: selected ? "rgba(250,130,49,0.22)" : "transparent",
+                    padding: "7px 10px",
+                    cursor: "pointer",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 1,
+                  },
+                },
+                React.createElement(
+                  "span",
+                  {
+                    style: {
+                      fontSize: 13,
+                      fontWeight: 800,
+                      color: selected ? "#fa8231" : "#f5f0e6",
+                    },
+                  },
+                  cmd.label
+                ),
+                React.createElement(
+                  "span",
+                  { style: { fontSize: 11, color: "#9e9890" } },
+                  cmd.hint
+                )
+              );
+            })}
+          </View>
+        ) : null}
+      </View>
     </View>
   );
 }
