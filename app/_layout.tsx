@@ -70,8 +70,6 @@ function RootNavigator() {
         <Stack.Screen name="journal" />
         <Stack.Screen name="leaderboards" />
         <Stack.Screen name="achievements" />
-        <Stack.Screen name="pricing" />
-        <Stack.Screen name="shop" />
         <Stack.Screen name="live/index" />
         <Stack.Screen name="live/[streamId]" />
         <Stack.Screen

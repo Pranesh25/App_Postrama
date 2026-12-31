@@ -19,7 +19,6 @@ import {
   NotebookPen,
   Radio,
   Search as SearchIcon,
-  ShoppingBag,
   Trophy,
   X,
 } from "lucide-react-native";
@@ -116,7 +115,6 @@ export default function SearchScreen() {
                 { label: "Journal", icon: NotebookPen, path: "/journal" },
                 { label: "Ranks", icon: Trophy, path: "/leaderboards" },
                 { label: "Badges", icon: Award, path: "/achievements" },
-                { label: "Shop", icon: ShoppingBag, path: "/shop" },
                 { label: "Live", icon: Radio, path: "/live" },
               ] as const
             ).map(({ label, icon: Icon, path }) => (

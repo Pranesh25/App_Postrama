@@ -13,7 +13,6 @@ import {
   sbGetPreferences,
   sbGetProfileByUsername,
   sbGetTrendingHashtags,
-  sbGetWalletCoins,
   sbIsCommunityBanned,
   sbListFeedPosts,
   sbRecordPostView,
@@ -233,11 +232,6 @@ export async function saveUserPreferences(
   prefs: Partial<UserPreferences>
 ): Promise<UserPreferences> {
   return runLive(() => sbUpdatePreferences(userId, prefs));
-}
-
-export async function fetchWalletCoins(userId: string | null): Promise<number> {
-  if (!userId) return 0;
-  return runLive(() => sbGetWalletCoins(userId));
 }
 
 export async function fetchPostById(
