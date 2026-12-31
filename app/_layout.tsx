@@ -3,7 +3,8 @@ import React, { useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { router, Stack, useRootNavigationState, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { Platform, useColorScheme, View } from "react-native";
+import { colorScheme as nwColorScheme } from "nativewind";
+import { Platform, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { SplashScreen } from "@/components/SplashScreen";
 import { AuthProvider, useAuth } from "@/providers/AuthProvider";
@@ -68,12 +69,24 @@ function markSplashShownOnWeb(): void {
 }
 
 function RootNavigator() {
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === "dark";
   const { isLoading, isAuthenticated, isGuest } = useAuth();
   const segments = useSegments();
   const rootNavState = useRootNavigationState();
   const [splashDone, setSplashDone] = useState(() => shouldSkipSplashOnWeb());
+
+  // Lock OLED black dark mode across Web, iOS, and Android.
+  useEffect(() => {
+    try {
+      nwColorScheme.set("dark");
+    } catch {
+      // Ignore if NativeWind colorScheme is not mutable on this runtime
+    }
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      document.documentElement.classList.add("dark");
+      document.documentElement.style.backgroundColor = "#000000";
+      document.body.style.backgroundColor = "#000000";
+    }
+  }, []);
 
   // Match twttr-clone-central/src/pages/Feed.tsx: unauthenticated users go
   // straight to /auth behind the splash screen unless they choose Browse as guest.
@@ -88,13 +101,13 @@ function RootNavigator() {
   }, [isLoading, isAuthenticated, isGuest, segments, rootNavState?.key]);
 
   return (
-    <View style={{ flex: 1, backgroundColor: "#000000" }}>
-      <StatusBar style={!splashDone || isDark ? "light" : "dark"} />
+    <View className="dark flex-1 bg-black" style={{ flex: 1, backgroundColor: "#000000" }}>
+      <StatusBar style="light" />
       <Stack
         screenOptions={{
           headerShown: false,
           contentStyle: {
-            backgroundColor: isDark ? "#000000" : "#ffffff",
+            backgroundColor: "#000000",
           },
         }}
       >

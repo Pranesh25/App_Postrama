@@ -183,7 +183,12 @@ export function AnimatedTabBar({
             ]}
           >
             <Svg width={trackW} height={BAR_HEIGHT}>
-              <Path d={trackPath} fill="#0f0f0f" />
+              <Path
+                d={trackPath}
+                fill="#161618"
+                stroke="#2c2c30"
+                strokeWidth={1}
+              />
             </Svg>
           </Animated.View>
         </View>
@@ -231,7 +236,7 @@ export function AnimatedTabBar({
                 style={styles.tabButton}
               >
                 {!isFocused ? (
-                  <Icon color="#a3a3a3" size={21} strokeWidth={1.8} />
+                  <Icon color="#b5b5bb" size={21} strokeWidth={1.8} />
                 ) : null}
               </Pressable>
             );
@@ -248,7 +253,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingHorizontal: SIDE_MARGIN,
     paddingTop: 4,
-    backgroundColor: "transparent",
+    backgroundColor: "#000000",
   },
   barShell: {
     height: BAR_HEIGHT + NOTCH_OVERHANG,
