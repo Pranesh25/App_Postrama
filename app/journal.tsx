@@ -144,13 +144,16 @@ export default function JournalScreen() {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
 
-  // Voice Recorder state
+  // Voice Recorder + live AnalyserNode waveform state
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
+  const [waveBars, setWaveBars] = useState<number[]>(() => Array(16).fill(12));
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordChunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recordStartRef = useRef<number>(0);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const waveRafRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (Platform.OS === "web" && typeof document !== "undefined") {
@@ -167,6 +170,12 @@ export default function JournalScreen() {
   useEffect(() => {
     return () => {
       if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+      if (waveRafRef.current !== null && typeof cancelAnimationFrame !== "undefined") {
+        cancelAnimationFrame(waveRafRef.current);
+      }
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => {});
+      }
       if (mediaRecorderRef.current?.state === "recording") {
         mediaRecorderRef.current.stop();
       }
@@ -404,7 +413,7 @@ export default function JournalScreen() {
     input.click();
   };
 
-  // Live Microphone Voice Recorder (supports multiple voice notes per entry!)
+  // Live Microphone Voice Recorder with real-time AudioContext waveform + reliable playback
   const handleToggleVoiceRecord = async () => {
     setNotice(null);
     if (Platform.OS !== "web" || typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
@@ -417,21 +426,74 @@ export default function JournalScreen() {
         clearInterval(recordTimerRef.current);
         recordTimerRef.current = null;
       }
+      if (waveRafRef.current !== null && typeof cancelAnimationFrame !== "undefined") {
+        cancelAnimationFrame(waveRafRef.current);
+        waveRafRef.current = null;
+      }
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
       mediaRecorderRef.current?.stop();
       setIsRecording(false);
+      setWaveBars(Array(16).fill(12));
       return;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const preferredMime =
-        typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-          ? "audio/webm;codecs=opus"
-          : typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported("audio/webm")
-            ? "audio/webm"
-            : "audio/mp4";
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
 
-      const recorder = new MediaRecorder(stream, { mimeType: preferredMime });
+      // Set up live waveform visualizer driven by actual mic volume
+      try {
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          const source = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 64;
+          source.connect(analyser);
+          audioCtxRef.current = ctx;
+
+          const dataArr = new Uint8Array(analyser.frequencyBinCount);
+          const tick = () => {
+            analyser.getByteFrequencyData(dataArr);
+            const bars: number[] = [];
+            for (let i = 0; i < 16; i += 1) {
+              const idx = Math.floor((i / 16) * Math.min(dataArr.length, 24));
+              const v = dataArr[idx] ?? 0;
+              bars.push(Math.max(14, Math.min(100, Math.round((v / 255) * 100))));
+            }
+            setWaveBars(bars);
+            waveRafRef.current = requestAnimationFrame(tick);
+          };
+          waveRafRef.current = requestAnimationFrame(tick);
+        }
+      } catch {
+        // Fallback gently if Web Audio API is unavailable
+      }
+
+      // Choose the best supported MIME type (or let browser pick its default)
+      const candidates = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/ogg;codecs=opus",
+        "audio/mp4",
+      ];
+      const chosen =
+        typeof MediaRecorder !== "undefined"
+          ? candidates.find((m) => MediaRecorder.isTypeSupported(m))
+          : undefined;
+
+      const recorder = chosen
+        ? new MediaRecorder(stream, { mimeType: chosen })
+        : new MediaRecorder(stream);
+
       recordChunksRef.current = [];
       recordStartRef.current = Date.now();
       setRecordSeconds(0);
@@ -443,31 +505,40 @@ export default function JournalScreen() {
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
         const durationSec = Math.max(1, Math.round((Date.now() - recordStartRef.current) / 1000));
-        const baseMime = preferredMime.startsWith("audio/webm") ? "audio/webm" : "audio/mp4";
-        const blob = new Blob(recordChunksRef.current, { type: baseMime });
-        if (blob.size > 0) {
-          const uri = URL.createObjectURL(blob);
-          setBlocks((prev) => [
-            ...prev,
-            {
-              id: makeId("aud"),
-              type: "audio",
-              uri,
-              blob,
-              durationSec,
-              mimeType: baseMime,
-            },
-          ]);
+        // Preserve the EXACT mimeType emitted by MediaRecorder so playback always decodes cleanly
+        const actualMime =
+          recorder.mimeType || chosen || recordChunksRef.current[0]?.type || "audio/webm";
+        const uploadMime = actualMime.split(";")[0] || "audio/webm";
+        const blob = new Blob(recordChunksRef.current, { type: actualMime });
+
+        if (blob.size < 100) {
+          setNotice({ text: "Recording was too short or empty. Try again.", isError: true });
+          setRecordSeconds(0);
+          return;
         }
+
+        const uri = URL.createObjectURL(blob);
+        setBlocks((prev) => [
+          ...prev,
+          {
+            id: makeId("aud"),
+            type: "audio",
+            uri,
+            blob,
+            durationSec,
+            mimeType: uploadMime,
+          },
+        ]);
         setRecordSeconds(0);
       };
 
       mediaRecorderRef.current = recorder;
-      recorder.start();
+      // Flush audio chunks every 250ms so blobs always contain valid playable frames
+      recorder.start(250);
       setIsRecording(true);
       recordTimerRef.current = setInterval(() => {
         setRecordSeconds(Math.floor((Date.now() - recordStartRef.current) / 1000));
-      }, 500);
+      }, 400);
     } catch {
       setNotice({ text: "Allow microphone access to record a voice note.", isError: true });
     }
@@ -948,7 +1019,8 @@ export default function JournalScreen() {
                           React.createElement("audio", {
                             src: block.uri,
                             controls: true,
-                            style: { width: "100%", height: 38 },
+                            preload: "auto",
+                            style: { width: "100%", height: 40, display: "block" },
                           })
                         ) : (
                           <Text style={{ fontSize: 12.5, color: "#c8a34b" }}>
@@ -958,6 +1030,75 @@ export default function JournalScreen() {
                       </View>
                     ))}
                   </View>
+
+                  {/* Live Audio Waveform Bar (visible while recording!) */}
+                  {isRecording ? (
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 12,
+                        borderRadius: 16,
+                        borderWidth: 1.3,
+                        borderColor: "rgba(239,68,68,0.55)",
+                        backgroundColor: "rgba(239,68,68,0.1)",
+                        paddingHorizontal: 14,
+                        paddingVertical: 11,
+                      }}
+                    >
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                        <View
+                          style={{
+                            width: 9,
+                            height: 9,
+                            borderRadius: 5,
+                            backgroundColor: "#ef4444",
+                          }}
+                        />
+                        <Text style={{ fontSize: 12, fontWeight: "800", color: "#fca5a5" }}>
+                          REC {formatSec(recordSeconds)}
+                        </Text>
+                      </View>
+
+                      <View
+                        style={{
+                          flex: 1,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          gap: 3,
+                          height: 28,
+                        }}
+                      >
+                        {waveBars.map((pct, i) => (
+                          <View
+                            key={i}
+                            style={{
+                              width: 4,
+                              height: `${pct}%`,
+                              borderRadius: 2,
+                              backgroundColor: i % 2 === 0 ? "#fa8231" : "#fca5a5",
+                            }}
+                          />
+                        ))}
+                      </View>
+
+                      <Pressable
+                        onPress={() => void handleToggleVoiceRecord()}
+                        style={{
+                          borderRadius: 999,
+                          backgroundColor: "#ef4444",
+                          paddingHorizontal: 12,
+                          paddingVertical: 5,
+                        }}
+                      >
+                        <Text style={{ fontSize: 11.5, fontWeight: "800", color: "#ffffff" }}>
+                          Stop
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
 
                   {/* Add Block Toolbar: + Text | + Media | Record Voice */}
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
@@ -1307,7 +1448,8 @@ export default function JournalScreen() {
                                     ? React.createElement("audio", {
                                         src: blk.url,
                                         controls: true,
-                                        style: { width: "100%", height: 36 },
+                                        preload: "auto",
+                                        style: { width: "100%", height: 40, display: "block" },
                                       })
                                     : null}
                                 </View>
