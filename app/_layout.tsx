@@ -9,6 +9,8 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { SplashScreen } from "@/components/SplashScreen";
 import { AuthProvider, useAuth } from "@/providers/AuthProvider";
 
+export const __BUILD_TAG = "20261231c";
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
