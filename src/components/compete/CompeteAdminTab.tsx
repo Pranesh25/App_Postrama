@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -11,6 +12,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Ban,
+  Calendar,
   CheckCircle2,
   Edit3,
   Plus,
@@ -115,6 +117,90 @@ export function CompeteAdminTab() {
   const [publishSummary, setPublishSummary] = useState("");
   const [publishing, setPublishing] = useState(false);
   const [publishModalOpen, setPublishModalOpen] = useState(false);
+  const startDateInputRef = useRef<HTMLInputElement | null>(null);
+  const endDateInputRef = useRef<HTMLInputElement | null>(null);
+
+  const openDatePicker = (ref: React.RefObject<HTMLInputElement | null>) => {
+    const el = ref.current;
+    if (!el) return;
+    if (typeof (el as any).showPicker === "function") {
+      try {
+        (el as any).showPicker();
+        return;
+      } catch {
+        // Fallback to focus
+      }
+    }
+    el.focus();
+  };
+
+  const renderDateField = (
+    label: string,
+    value: string,
+    onChange: (next: string) => void,
+    inputRef: React.RefObject<HTMLInputElement | null>
+  ) => (
+    <View style={{ flex: 1, gap: 4 }}>
+      <Text style={{ fontSize: 11, fontWeight: "700", color: MUTED }}>
+        {label}
+      </Text>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          backgroundColor: "#0a0a0b",
+          borderWidth: 1.2,
+          borderColor: "#2e2c2a",
+          borderRadius: 12,
+          paddingHorizontal: 12,
+          paddingVertical: Platform.OS === "web" ? 8 : 10,
+        }}
+      >
+        {Platform.OS === "web" ? (
+          React.createElement("input", {
+            ref: inputRef,
+            type: "date",
+            value,
+            onChange: (e: any) => onChange(e.target.value),
+            style: {
+              flex: 1,
+              width: "100%",
+              background: "transparent",
+              border: "none",
+              outline: "none",
+              color: "#f5f0e6",
+              fontSize: 16,
+              fontFamily: "inherit",
+              colorScheme: "dark",
+              padding: 0,
+              cursor: "pointer",
+            },
+          })
+        ) : (
+          <TextInput
+            value={value}
+            onChangeText={onChange}
+            placeholder="YYYY-MM-DD"
+            placeholderTextColor="#6e6a64"
+            style={{
+              flex: 1,
+              color: "#f5f0e6",
+              fontSize: 16,
+              padding: 0,
+            }}
+          />
+        )}
+        <Pressable
+          accessibilityLabel={`Pick ${label}`}
+          onPress={() => openDatePicker(inputRef)}
+          hitSlop={6}
+        >
+          <Calendar size={16} color={ORANGE} />
+        </Pressable>
+      </View>
+    </View>
+  );
 
   const { data: competitions = [], isLoading } = useQuery({
     queryKey: ["compete-admin-list"],
@@ -525,31 +611,9 @@ export function CompeteAdminTab() {
         </ScrollView>
 
         {/* Dates */}
-        <View style={{ flexDirection: "row", gap: 10 }}>
-          <View style={{ flex: 1, gap: 4 }}>
-            <Text style={{ fontSize: 11, fontWeight: "700", color: MUTED }}>
-              Start date (YYYY-MM-DD)
-            </Text>
-            <TextInput
-              value={startDate}
-              onChangeText={setStartDate}
-              placeholder="2027-01-01"
-              placeholderTextColor="#6e6a64"
-              style={inputStyle}
-            />
-          </View>
-          <View style={{ flex: 1, gap: 4 }}>
-            <Text style={{ fontSize: 11, fontWeight: "700", color: MUTED }}>
-              End date (YYYY-MM-DD)
-            </Text>
-            <TextInput
-              value={endDate}
-              onChangeText={setEndDate}
-              placeholder="2027-01-08"
-              placeholderTextColor="#6e6a64"
-              style={inputStyle}
-            />
-          </View>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+          {renderDateField("Start date", startDate, setStartDate, startDateInputRef)}
+          {renderDateField("End date", endDate, setEndDate, endDateInputRef)}
         </View>
 
         {/* Prize & Hashtags */}
