@@ -13,6 +13,7 @@ export default function VideoLayout() {
       }}
     >
       <Stack.Screen name="index" />
+      <Stack.Screen name="[videoId]" />
       <Stack.Screen name="reels" />
       <Stack.Screen name="settings" />
       <Stack.Screen name="upload" />

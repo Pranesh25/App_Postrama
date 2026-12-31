@@ -262,9 +262,9 @@ export default function VideoHomeScreen() {
                       key={vid.id}
                       onPress={() =>
                         router.push({
-                          pathname: "/post/[postId]",
-                          params: { postId: vid.id },
-                        })
+                          pathname: "/video/[videoId]" as never,
+                          params: { videoId: vid.id },
+                        } as never)
                       }
                       style={({ pressed }) => [
                         cardWidthStyle,

@@ -523,9 +523,9 @@ export default function VideoSettingsScreen() {
                           <Pressable
                             onPress={() =>
                               router.push({
-                                pathname: "/post/[postId]",
-                                params: { postId: item.id },
-                              })
+                                pathname: "/video/[videoId]" as never,
+                                params: { videoId: item.id },
+                              } as never)
                             }
                             style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}
                           >
