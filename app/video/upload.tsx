@@ -16,6 +16,7 @@ import {
   Check,
   Hash,
   Image as ImageIcon,
+  ListVideo,
   Plus,
   Upload,
   X,
@@ -29,6 +30,12 @@ import {
   uploadPostMedia,
 } from "@/lib/data/mediaUpload";
 import { createPost } from "@/lib/data/postRepository";
+import {
+  addVideoToPlaylist,
+  createPlaylist,
+  fetchUserPlaylists,
+  type VideoPlaylistRow,
+} from "@/lib/data/videoPlaylists";
 import { useAuth } from "@/providers/AuthProvider";
 
 const MAX_HASHTAGS = 7;
@@ -131,10 +138,42 @@ export default function VideoUploadScreen() {
   const [customThumb, setCustomThumb] = useState<{ uri: string; file?: Blob } | null>(null);
   const [selectedThumbId, setSelectedThumbId] = useState<string | null>(null); // "custom" | "auto-0" | "auto-1" | "auto-2"
 
+  // Playlist selection / inline creation (YouTube-style)
+  const [playlists, setPlaylists] = useState<VideoPlaylistRow[]>([]);
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+  const [showNewPlaylist, setShowNewPlaylist] = useState(false);
+  const [newPlaylistTitle, setNewPlaylistTitle] = useState("");
+  const [creatingPlaylist, setCreatingPlaylist] = useState(false);
+
   const [publishing, setPublishing] = useState(false);
   const [notice, setNotice] = useState<{ kind: "error" | "ok"; text: string } | null>(
     null
   );
+
+  useEffect(() => {
+    if (!user?.id) return;
+    void fetchUserPlaylists(user.id).then(setPlaylists);
+  }, [user?.id]);
+
+  const handleCreatePlaylist = async () => {
+    if (!user?.id || !newPlaylistTitle.trim() || creatingPlaylist) return;
+    setCreatingPlaylist(true);
+    try {
+      const created = await createPlaylist(user.id, newPlaylistTitle.trim());
+      setPlaylists((prev) => [created, ...prev]);
+      setSelectedPlaylistId(created.id);
+      setNewPlaylistTitle("");
+      setShowNewPlaylist(false);
+      await queryClient.invalidateQueries({ queryKey: ["video-channel-playlists"] });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Could not create playlist.",
+      });
+    } finally {
+      setCreatingPlaylist(false);
+    }
+  };
 
   useEffect(() => {
     if (Platform.OS === "web" && typeof document !== "undefined") {
@@ -360,7 +399,7 @@ export default function VideoUploadScreen() {
         tagList.length > 0 ? `\n\n${tagList.map((t) => `#${t}`).join(" ")}` : "";
       const finalContent = `${description.trim()}${tagLine}`.trim();
 
-      await createPost({
+      const createdPost = await createPost({
         userId: user.id,
         title: title.trim(),
         content: finalContent,
@@ -368,6 +407,11 @@ export default function VideoUploadScreen() {
         mediaType: "video",
         thumbnailUrl,
       });
+
+      if (selectedPlaylistId && createdPost?.data?.id) {
+        await addVideoToPlaylist(selectedPlaylistId, createdPost.data.id);
+        await queryClient.invalidateQueries({ queryKey: ["video-channel-playlists"] });
+      }
 
       await queryClient.invalidateQueries({ queryKey: ["video-hub-posts"] });
       await queryClient.invalidateQueries({ queryKey: ["video-reels-posts"] });
@@ -841,6 +885,131 @@ export default function VideoUploadScreen() {
                     })
                   )}
                 </ScrollView>
+              </View>
+
+              {/* Playlist Picker (pick existing OR create new inline) */}
+              <View style={{ gap: 8 }}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <ListVideo size={14} color="#c8a34b" />
+                    <Text style={{ fontSize: 12, fontWeight: "700", color: "#b8b2a8" }}>
+                      Playlist (optional)
+                    </Text>
+                  </View>
+                  <Pressable onPress={() => setShowNewPlaylist((v) => !v)}>
+                    <Text style={{ fontSize: 11.5, fontWeight: "800", color: "#fa8231" }}>
+                      {showNewPlaylist ? "Cancel" : "+ New playlist"}
+                    </Text>
+                  </Pressable>
+                </View>
+
+                {showNewPlaylist ? (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <TextInput
+                      value={newPlaylistTitle}
+                      onChangeText={setNewPlaylistTitle}
+                      placeholder="New playlist name..."
+                      placeholderTextColor="#6e6a64"
+                      style={{
+                        flex: 1,
+                        borderRadius: 12,
+                        borderWidth: 1.2,
+                        borderColor: "#fa8231",
+                        backgroundColor: "#0a0a0b",
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        fontSize: 13,
+                        color: "#f5f0e6",
+                      }}
+                    />
+                    <Pressable
+                      onPress={() => void handleCreatePlaylist()}
+                      disabled={creatingPlaylist || !newPlaylistTitle.trim()}
+                      style={{
+                        borderRadius: 12,
+                        backgroundColor: "#fa8231",
+                        paddingHorizontal: 14,
+                        paddingVertical: 9,
+                      }}
+                    >
+                      <Text style={{ fontSize: 12.5, fontWeight: "800", color: "#ffffff" }}>
+                        {creatingPlaylist ? "..." : "Create"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+
+                {playlists.length > 0 ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ flexDirection: "row", gap: 8 }}
+                  >
+                    <Pressable
+                      onPress={() => setSelectedPlaylistId(null)}
+                      style={{
+                        borderRadius: 999,
+                        borderWidth: 1.2,
+                        borderColor: selectedPlaylistId === null ? "#c8a34b" : "#2e2c2a",
+                        backgroundColor:
+                          selectedPlaylistId === null ? "rgba(200,163,75,0.16)" : "#0a0a0b",
+                        paddingHorizontal: 12,
+                        paddingVertical: 6,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: "700",
+                          color: selectedPlaylistId === null ? "#c8a34b" : "#9e9890",
+                        }}
+                      >
+                        None
+                      </Text>
+                    </Pressable>
+                    {playlists.map((pl) => {
+                      const active = selectedPlaylistId === pl.id;
+                      return (
+                        <Pressable
+                          key={pl.id}
+                          onPress={() => setSelectedPlaylistId(active ? null : pl.id)}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 5,
+                            borderRadius: 999,
+                            borderWidth: 1.2,
+                            borderColor: active ? "#fa8231" : "#2e2c2a",
+                            backgroundColor: active ? "rgba(250,130,49,0.16)" : "#0a0a0b",
+                            paddingHorizontal: 12,
+                            paddingVertical: 6,
+                          }}
+                        >
+                          {active ? <Check size={12} color="#fa8231" strokeWidth={3} /> : null}
+                          <Text
+                            style={{
+                              fontSize: 12,
+                              fontWeight: "700",
+                              color: active ? "#fa8231" : "#f5f0e6",
+                            }}
+                          >
+                            {pl.title}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                ) : !showNewPlaylist ? (
+                  <Text style={{ fontSize: 11.5, color: "#6e6a64" }}>
+                    No playlists yet. Tap + New playlist to organize this {isClip ? "clip" : "video"}.
+                  </Text>
+                ) : null}
               </View>
 
               {/* Publish button */}

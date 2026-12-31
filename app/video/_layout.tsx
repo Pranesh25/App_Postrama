@@ -17,6 +17,7 @@ export default function VideoLayout() {
       <Stack.Screen name="reels" />
       <Stack.Screen name="settings" />
       <Stack.Screen name="upload" />
+      <Stack.Screen name="channel/[username]" />
     </Stack>
   );
 }

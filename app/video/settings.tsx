@@ -18,6 +18,7 @@ import {
   Film,
   ListVideo,
   Pencil,
+  Trash2,
   X,
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -27,6 +28,11 @@ import { VideoBottomNav } from "@/components/video/VideoBottomNav";
 import { supabase } from "@/integrations/supabase/client";
 import { updateUserProfile } from "@/lib/data/postRepository";
 import { fetchChannelWatchAnalytics } from "@/lib/data/videoAnalytics";
+import {
+  createPlaylist,
+  deletePlaylist,
+  fetchUserPlaylists,
+} from "@/lib/data/videoPlaylists";
 import { useAuth } from "@/providers/AuthProvider";
 import { formatViewCount } from "@/lib/utils/postMetrics";
 
@@ -129,6 +135,8 @@ export default function VideoSettingsScreen() {
   const [showAnalytics, setShowAnalytics] = useState(true);
   const [selectedVideoStats, setSelectedVideoStats] = useState<string | null>(null);
   const [savedOk, setSavedOk] = useState(false);
+  const [newPlaylistTitle, setNewPlaylistTitle] = useState("");
+  const [creatingPlaylist, setCreatingPlaylist] = useState(false);
 
   useEffect(() => {
     if (Platform.OS === "web" && typeof document !== "undefined") {
@@ -176,6 +184,29 @@ export default function VideoSettingsScreen() {
     queryFn: () => fetchChannelWatchAnalytics(postIds),
     enabled: Boolean(userId && postIds.length > 0),
   });
+
+  const { data: playlists = [], isLoading: loadingPlaylists } = useQuery({
+    queryKey: ["video-channel-playlists", userId],
+    queryFn: () => fetchUserPlaylists(userId),
+    enabled: Boolean(userId),
+  });
+
+  const handleCreatePlaylist = async () => {
+    if (!userId || !newPlaylistTitle.trim() || creatingPlaylist) return;
+    setCreatingPlaylist(true);
+    try {
+      await createPlaylist(userId, newPlaylistTitle.trim());
+      setNewPlaylistTitle("");
+      await queryClient.invalidateQueries({ queryKey: ["video-channel-playlists", userId] });
+    } finally {
+      setCreatingPlaylist(false);
+    }
+  };
+
+  const handleDeletePlaylist = async (playlistId: string) => {
+    await deletePlaylist(playlistId);
+    await queryClient.invalidateQueries({ queryKey: ["video-channel-playlists", userId] });
+  };
 
   const isReel = (v: ChannelVideoItem) => /#shorts?\b|#reels?\b/i.test(v.content);
   const videos = useMemo(() => channelPosts.filter((v) => !isReel(v)), [channelPosts]);
@@ -460,12 +491,12 @@ export default function VideoSettingsScreen() {
                       key={stat.label}
                       style={{
                         flexGrow: 1,
-                        minWidth: 112,
+                        minWidth: 96,
                         borderRadius: 16,
                         borderWidth: 1.2,
                         borderColor: "#2e2c2a",
                         backgroundColor: "#131315",
-                        padding: 13,
+                        padding: 12,
                         gap: 3,
                       }}
                     >
@@ -528,25 +559,136 @@ export default function VideoSettingsScreen() {
               {isLoading ? (
                 <ActivityIndicator color="#fa8231" style={{ paddingVertical: 32 }} />
               ) : tab === "playlists" ? (
-                <View
-                  style={{
-                    borderRadius: 20,
-                    borderWidth: 1.3,
-                    borderStyle: "dashed",
-                    borderColor: "#2e2c2a",
-                    backgroundColor: "#0e0e10",
-                    padding: 36,
-                    alignItems: "center",
-                    gap: 6,
-                  }}
-                >
-                  <ListVideo size={26} color="#c8a34b" />
-                  <Text style={{ fontSize: 14, fontWeight: "800", color: "#f5f0e6" }}>
-                    No playlists yet
-                  </Text>
-                  <Text style={{ fontSize: 12, color: "#9e9890", textAlign: "center" }}>
-                    Group your favorite videos and reels into playlists soon.
-                  </Text>
+                <View style={{ gap: 12 }}>
+                  {/* Inline Create Playlist Row */}
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <TextInput
+                      value={newPlaylistTitle}
+                      onChangeText={setNewPlaylistTitle}
+                      placeholder="Create a new playlist..."
+                      placeholderTextColor="#6e6a64"
+                      style={{
+                        flex: 1,
+                        borderRadius: 999,
+                        borderWidth: 1.2,
+                        borderColor: "#2e2c2a",
+                        backgroundColor: "#131315",
+                        paddingHorizontal: 14,
+                        paddingVertical: 9,
+                        fontSize: 13.5,
+                        color: "#f5f0e6",
+                      }}
+                    />
+                    <Pressable
+                      onPress={() => void handleCreatePlaylist()}
+                      disabled={creatingPlaylist || !newPlaylistTitle.trim()}
+                      style={{
+                        borderRadius: 999,
+                        backgroundColor: newPlaylistTitle.trim() ? "#fa8231" : "#262523",
+                        paddingHorizontal: 16,
+                        paddingVertical: 9,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: "800",
+                          color: newPlaylistTitle.trim() ? "#ffffff" : "#78736c",
+                        }}
+                      >
+                        {creatingPlaylist ? "..." : "+ Create"}
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  {loadingPlaylists ? (
+                    <ActivityIndicator color="#c8a34b" style={{ paddingVertical: 24 }} />
+                  ) : playlists.length === 0 ? (
+                    <View
+                      style={{
+                        borderRadius: 20,
+                        borderWidth: 1.3,
+                        borderStyle: "dashed",
+                        borderColor: "#2e2c2a",
+                        backgroundColor: "#0e0e10",
+                        padding: 36,
+                        alignItems: "center",
+                        gap: 6,
+                      }}
+                    >
+                      <ListVideo size={26} color="#c8a34b" />
+                      <Text style={{ fontSize: 14, fontWeight: "800", color: "#f5f0e6" }}>
+                        No playlists yet
+                      </Text>
+                      <Text style={{ fontSize: 12, color: "#9e9890", textAlign: "center" }}>
+                        Create a playlist above or right while uploading a video.
+                      </Text>
+                    </View>
+                  ) : (
+                    <View style={{ gap: 10 }}>
+                      {playlists.map((pl) => (
+                        <View
+                          key={pl.id}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            borderRadius: 16,
+                            borderWidth: 1.2,
+                            borderColor: "#2e2c2a",
+                            backgroundColor: "#131315",
+                            padding: 12,
+                            gap: 12,
+                          }}
+                        >
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
+                            <View
+                              style={{
+                                width: 58,
+                                height: 36,
+                                borderRadius: 8,
+                                overflow: "hidden",
+                                backgroundColor: "#0a0a0b",
+                                borderWidth: 1,
+                                borderColor: "#2e2c2a",
+                                alignItems: "center",
+                                justifyContent: "center",
+                              }}
+                            >
+                              {pl.coverUrl ? (
+                                <Image
+                                  source={{ uri: pl.coverUrl }}
+                                  style={{ width: "100%", height: "100%" }}
+                                  resizeMode="cover"
+                                />
+                              ) : (
+                                <ListVideo size={16} color="#c8a34b" />
+                              )}
+                            </View>
+                            <View style={{ flex: 1 }}>
+                              <Text
+                                numberOfLines={1}
+                                style={{ fontSize: 13.5, fontWeight: "800", color: "#f5f0e6" }}
+                              >
+                                {pl.title}
+                              </Text>
+                              <Text style={{ fontSize: 11.5, color: "#9e9890" }}>
+                                {pl.videoCount} {pl.videoCount === 1 ? "video" : "videos"}
+                              </Text>
+                            </View>
+                          </View>
+
+                          <Pressable
+                            onPress={() => void handleDeletePlaylist(pl.id)}
+                            hitSlop={8}
+                            style={{ padding: 6 }}
+                          >
+                            <Trash2 size={15} color="#9e9890" />
+                          </Pressable>
+                        </View>
+                      ))}
+                    </View>
+                  )}
                 </View>
               ) : (tab === "videos" ? videos : reels).length === 0 ? (
                 <View

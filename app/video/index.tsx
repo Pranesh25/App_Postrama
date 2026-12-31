@@ -292,10 +292,20 @@ export default function VideoHomeScreen() {
                         >
                           {displayTitle}
                         </Text>
-                        <Text style={{ fontSize: 11.5, color: "#9e9890" }}>
-                          @{vid.author_username} · {formatViewCount(vid.view_count ?? 0)} views ·{" "}
-                          {formatRelativeTime(vid.created_at)}
-                        </Text>
+                        <Pressable
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            router.push({
+                              pathname: "/video/channel/[username]" as never,
+                              params: { username: vid.author_username },
+                            } as never);
+                          }}
+                        >
+                          <Text style={{ fontSize: 11.5, color: "#9e9890" }}>
+                            @{vid.author_username} · {formatViewCount(vid.view_count ?? 0)} views ·{" "}
+                            {formatRelativeTime(vid.created_at)}
+                          </Text>
+                        </Pressable>
                       </View>
                     </Pressable>
                   );

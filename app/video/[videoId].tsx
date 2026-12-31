@@ -4,7 +4,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Share,
   Text,
   TextInput,
   useWindowDimensions,
@@ -24,6 +23,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "@/components/ui/Avatar";
 import { AutoPreviewVideo } from "@/components/video/AutoPreviewVideo";
+import { ShareVideoModal } from "@/components/video/ShareVideoModal";
 import { VideoBottomNav } from "@/components/video/VideoBottomNav";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -70,7 +70,9 @@ export default function VideoWatchScreen() {
   const [descExpanded, setDescExpanded] = useState(false);
   const [followLoading, setFollowLoading] = useState(false);
   const [isFollowingAuthor, setIsFollowingAuthor] = useState(false);
-  const [liking, setLiking] = useState(false);
+  const [optimisticLiked, setOptimisticLiked] = useState<boolean | null>(null);
+  const [optimisticLikeCount, setOptimisticLikeCount] = useState<number | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
   const [visibleRelatedCount, setVisibleRelatedCount] = useState(6);
 
   // Threaded comments state
@@ -92,9 +94,17 @@ export default function VideoWatchScreen() {
   const authorUsername = video?.public_profiles?.username ?? "member";
   const authorAvatar = video?.public_profiles?.avatar_url ?? null;
   const isOwnVideo = Boolean(currentUserId && authorId === currentUserId);
-  const isLiked = video?.likes?.some((l) => l.user_id === currentUserId) ?? false;
-  const likesCount = video?.likes?.length ?? 0;
+  const serverLiked = video?.likes?.some((l) => l.user_id === currentUserId) ?? false;
+  const serverLikesCount = video?.likes?.length ?? 0;
+  const isLiked = optimisticLiked !== null ? optimisticLiked : serverLiked;
+  const likesCount =
+    optimisticLikeCount !== null ? optimisticLikeCount : serverLikesCount;
   const mediaUrl = Array.isArray(video?.media_urls) ? video.media_urls[0] : null;
+
+  useEffect(() => {
+    setOptimisticLiked(null);
+    setOptimisticLikeCount(null);
+  }, [videoId, serverLiked, serverLikesCount]);
 
   useEffect(() => {
     if (Platform.OS === "web" && typeof document !== "undefined") {
@@ -291,24 +301,33 @@ export default function VideoWatchScreen() {
     }
   };
 
-  const handleLike = async () => {
-    if (!video || liking) return;
+  const handleLike = () => {
+    if (!video) return;
     if (!isAuthenticated) {
       router.push({ pathname: "/auth", params: { next: `/video/${videoId}` } });
       return;
     }
-    setLiking(true);
-    try {
-      await togglePostLike(video, currentUserId);
-      await queryClient.invalidateQueries({ queryKey: ["video-watch", videoId] });
-    } finally {
-      setLiking(false);
-    }
+    const prevLiked = isLiked;
+    const prevCount = likesCount;
+    const nextLiked = !prevLiked;
+    // Instant 0ms UI update
+    setOptimisticLiked(nextLiked);
+    setOptimisticLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1)));
+
+    // Sync to Supabase in the background without blocking button feel
+    void togglePostLike(video, currentUserId)
+      .then(() => {
+        void queryClient.invalidateQueries({ queryKey: ["video-watch", videoId] });
+      })
+      .catch(() => {
+        // Revert only if the request genuinely failed
+        setOptimisticLiked(prevLiked);
+        setOptimisticLikeCount(prevCount);
+      });
   };
 
   const handleShare = () => {
-    const url = `https://postrama.com/video/${videoId}`;
-    void Share.share({ message: url, url }).catch(() => {});
+    setShareOpen(true);
   };
 
   const handlePostComment = async () => {
@@ -518,25 +537,26 @@ export default function VideoWatchScreen() {
                 <Pressable
                   onPress={() =>
                     router.push({
-                      pathname: "/profile/[username]",
+                      pathname: "/video/channel/[username]" as never,
                       params: { username: authorUsername },
-                    })
+                    } as never)
                   }
+                  style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}
                 >
                   <Avatar
                     sizePx={42}
                     src={authorAvatar}
                     fallback={video.public_profiles?.display_name || authorUsername}
                   />
+                  <View style={{ flex: 1, minWidth: 120 }}>
+                    <Text style={{ fontSize: 14, fontWeight: "800", color: "#ffffff" }}>
+                      {video.public_profiles?.display_name || `@${authorUsername}`}
+                    </Text>
+                    <Text style={{ fontSize: 11.5, color: "#9e9890" }} numberOfLines={1}>
+                      @{authorUsername} · Follow to get notified
+                    </Text>
+                  </View>
                 </Pressable>
-                <View style={{ flex: 1, minWidth: 120 }}>
-                  <Text style={{ fontSize: 14, fontWeight: "800", color: "#ffffff" }}>
-                    @{authorUsername}
-                  </Text>
-                  <Text style={{ fontSize: 11.5, color: "#9e9890" }} numberOfLines={1}>
-                    Follow to get notified about new videos
-                  </Text>
-                </View>
 
                 {!isOwnVideo ? (
                   <Pressable
@@ -560,19 +580,21 @@ export default function VideoWatchScreen() {
 
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <Pressable
-                  onPress={() => void handleLike()}
-                  disabled={liking}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 6,
-                    borderRadius: 999,
-                    backgroundColor: "#131315",
-                    borderWidth: 1.2,
-                    borderColor: isLiked ? "#fa8231" : "#2e2c2a",
-                    paddingHorizontal: 14,
-                    paddingVertical: 8,
-                  }}
+                  onPress={handleLike}
+                  style={({ pressed }) => [
+                    {
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6,
+                      borderRadius: 999,
+                      backgroundColor: "#131315",
+                      borderWidth: 1.2,
+                      borderColor: isLiked ? "#fa8231" : "#2e2c2a",
+                      paddingHorizontal: 14,
+                      paddingVertical: 8,
+                    },
+                    pressed && { transform: [{ scale: 0.94 }] },
+                  ]}
                 >
                   <Heart
                     size={15}
@@ -721,10 +743,20 @@ export default function VideoWatchScreen() {
                         >
                           {rv.title || rv.content.slice(0, 60) || "Untitled video"}
                         </Text>
-                        <Text style={{ fontSize: 11.5, color: "#9e9890" }}>
-                          @{rv.author_username} · {formatViewCount(rv.view_count)} views ·{" "}
-                          {formatRelativeTime(rv.created_at)}
-                        </Text>
+                        <Pressable
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            router.push({
+                              pathname: "/video/channel/[username]" as never,
+                              params: { username: rv.author_username },
+                            } as never);
+                          }}
+                        >
+                          <Text style={{ fontSize: 11.5, color: "#9e9890" }}>
+                            @{rv.author_username} · {formatViewCount(rv.view_count)} views ·{" "}
+                            {formatRelativeTime(rv.created_at)}
+                          </Text>
+                        </Pressable>
                       </Pressable>
                     );
                   })}
@@ -981,6 +1013,13 @@ export default function VideoWatchScreen() {
           </View>
         </View>
       </ScrollView>
+
+      <ShareVideoModal
+        visible={shareOpen}
+        onClose={() => setShareOpen(false)}
+        title={video.title || "Watch on Postrama"}
+        url={`https://postrama.com/video/${videoId}`}
+      />
 
       <VideoBottomNav active="videos" />
     </SafeAreaView>

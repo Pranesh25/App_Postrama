@@ -1,10 +1,9 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Platform,
   Pressable,
   ScrollView,
-  Share,
   Text,
   View,
 } from "react-native";
@@ -13,6 +12,7 @@ import { router } from "expo-router";
 import { Clapperboard, MessageCircle, Share2 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
+import { ShareVideoModal } from "@/components/video/ShareVideoModal";
 import { VideoBottomNav } from "@/components/video/VideoBottomNav";
 import { supabase } from "@/integrations/supabase/client";
 import { sendWatchHeartbeat, trackPlaybackView } from "@/lib/data/videoAnalytics";
@@ -32,6 +32,9 @@ type ReelRow = {
 export default function VideoReelsScreen() {
   const { user } = useAuth();
   const currentUserId = user?.id ?? null;
+  const [shareTarget, setShareTarget] = useState<{ id: string; title: string } | null>(
+    null
+  );
   const reelWatchMap = useRef<
     Record<
       string,
@@ -307,12 +310,12 @@ export default function VideoReelsScreen() {
                     <MessageCircle size={18} color="#ffffff" />
                   </Pressable>
                   <Pressable
-                    onPress={() => {
-                      void Share.share({
-                        message: `https://postrama.com/post/${reel.id}`,
-                        url: `https://postrama.com/post/${reel.id}`,
-                      }).catch(() => {});
-                    }}
+                    onPress={() =>
+                      setShareTarget({
+                        id: reel.id,
+                        title: reel.title || "Watch this clip on Postrama",
+                      })
+                    }
                     style={{
                       width: 40,
                       height: 40,
@@ -328,7 +331,6 @@ export default function VideoReelsScreen() {
 
                 {/* Bottom creator caption */}
                 <View
-                  pointerEvents="none"
                   style={{
                     position: "absolute",
                     left: 0,
@@ -340,9 +342,18 @@ export default function VideoReelsScreen() {
                     backgroundColor: "rgba(0,0,0,0.45)",
                   }}
                 >
-                  <Text style={{ fontSize: 13, fontWeight: "800", color: "#fa8231" }}>
-                    @{reel.author_username}
-                  </Text>
+                  <Pressable
+                    onPress={() =>
+                      router.push({
+                        pathname: "/video/channel/[username]" as never,
+                        params: { username: reel.author_username },
+                      } as never)
+                    }
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: "800", color: "#fa8231" }}>
+                      @{reel.author_username}
+                    </Text>
+                  </Pressable>
                   <Text
                     numberOfLines={2}
                     style={{ fontSize: 13.5, fontWeight: "700", color: "#ffffff", marginTop: 2 }}
@@ -358,6 +369,13 @@ export default function VideoReelsScreen() {
           })
         )}
       </ScrollView>
+
+      <ShareVideoModal
+        visible={Boolean(shareTarget)}
+        onClose={() => setShareTarget(null)}
+        title={shareTarget?.title || "Watch on Postrama"}
+        url={shareTarget ? `https://postrama.com/video/${shareTarget.id}` : "https://postrama.com/video"}
+      />
 
       <VideoBottomNav active="clips" />
     </SafeAreaView>
