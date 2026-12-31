@@ -8,6 +8,10 @@ export default function TabsLayout() {
       tabBar={(props) => <AnimatedTabBar {...props} />}
       screenOptions={{
         headerShown: false,
+        animation: "none",
+        sceneStyle: {
+          backgroundColor: "#000000",
+        },
       }}
     >
       <Tabs.Screen name="index" options={{ title: "Feed" }} />

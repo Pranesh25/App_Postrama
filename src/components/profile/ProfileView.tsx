@@ -79,7 +79,6 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
   const { user, isAuthenticated } = useAuth();
   const currentUserId = user?.id ?? "";
   const [followLoading, setFollowLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<ProfileTab>("posts");
   const [copiedShare, setCopiedShare] = useState(false);
   const [cropSourceUri, setCropSourceUri] = useState<string | null>(null);
   const [trimTarget, setTrimTarget] = useState<{
@@ -139,50 +138,6 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
       return data ?? [];
     },
     enabled: Boolean(profile?.id),
-  });
-
-  const { data: replies = [], isLoading: loadingReplies } = useQuery({
-    queryKey: ["profile-replies", profile?.id],
-    queryFn: async () => {
-      if (!supabase || !profile?.id) return [];
-      const { data } = await supabase
-        .from("comments")
-        .select("id, content, created_at, post_id")
-        .eq("user_id", profile.id)
-        .order("created_at", { ascending: false })
-        .limit(40);
-      return data ?? [];
-    },
-    enabled: Boolean(profile?.id) && activeTab === "replies",
-  });
-
-  const { data: likedPosts = [], isLoading: loadingLikes } = useQuery({
-    queryKey: ["profile-likes", profile?.id],
-    queryFn: async () => {
-      if (!supabase || !profile?.id) return [];
-      const { data } = await supabase
-        .from("likes")
-        .select("id, created_at, post_id, posts(id, content, created_at)")
-        .eq("user_id", profile.id)
-        .order("created_at", { ascending: false })
-        .limit(40);
-      return data ?? [];
-    },
-    enabled: Boolean(profile?.id) && activeTab === "likes",
-  });
-
-  const { data: joinedGroups = [], isLoading: loadingGroups } = useQuery({
-    queryKey: ["profile-groups", profile?.id],
-    queryFn: async () => {
-      if (!supabase || !profile?.id) return [];
-      const { data } = await supabase
-        .from("community_members")
-        .select("id, community_id, communities(id, name, description, visibility, member_count)")
-        .eq("user_id", profile.id)
-        .order("joined_at", { ascending: false });
-      return data ?? [];
-    },
-    enabled: Boolean(profile?.id) && activeTab === "groups",
   });
 
   const handleFollowToggle = async () => {
@@ -581,7 +536,11 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
       className="flex-1"
       style={{ backgroundColor: "#000000" }}
     >
-      <ScrollView className="flex-1" contentContainerStyle={{ paddingBottom: 36 }}>
+      <ScrollView
+        className="flex-1"
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: 36 }}
+      >
         {/* Full-screen Hero Background (stretches full viewport above tab bar) */}
         <View
           style={{
@@ -592,9 +551,42 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
             position: "relative",
           }}
         >
-          {/* Background Layer: 5s looping video (or doodled canvas fallback — image stays in circle avatar!) */}
+          {/* Background Layer: ambient blurred halo + sharp centered video (no stretch on wide desktop!) */}
           {profile.hero_video_url && Platform.OS === "web" ? (
-            <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                backgroundColor: "#000000",
+                alignItems: "center",
+                justifyContent: "center",
+                overflow: "hidden",
+              }}
+            >
+              {/* Soft ambient blurred backdrop filling wide desktop margins */}
+              {React.createElement("video", {
+                key: `${profile.hero_video_url}-ambient`,
+                src: profile.hero_video_url,
+                autoPlay: true,
+                loop: true,
+                muted: true,
+                playsInline: true,
+                style: {
+                  position: "absolute",
+                  inset: 0,
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "cover",
+                  filter: "blur(32px) brightness(0.35)",
+                  transform: "scale(1.15)",
+                  display: "block",
+                },
+              })}
+              {/* Crisp foreground video capped to clean column proportions (edge-to-edge on phone, zero stretch on desktop) */}
               {React.createElement("video", {
                 key: profile.hero_video_url,
                 src: profile.hero_video_url,
@@ -603,7 +595,10 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
                 muted: true,
                 playsInline: true,
                 style: {
+                  position: "relative",
+                  zIndex: 1,
                   width: "100%",
+                  maxWidth: 620,
                   height: "100%",
                   objectFit: "cover",
                   display: "block",
@@ -1117,7 +1112,7 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
           ) : null}
         </View>
 
-        {/* Profile Tabs with wavy hand-drawn orange underline */}
+        {/* Posts Header with hand-drawn wavy orange underline */}
         <View
           style={{
             flexDirection: "row",
@@ -1127,234 +1122,81 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
             borderBottomWidth: 1,
             borderStyle: "dashed",
             borderBottomColor: "#262523",
-            paddingHorizontal: 8,
-            paddingTop: 4,
+            paddingHorizontal: 20,
+            paddingTop: 6,
+            paddingBottom: 10,
           }}
         >
-          {(
-            [
-              { id: "posts", label: "Posts" },
-              { id: "replies", label: "Replies" },
-              { id: "likes", label: "Likes" },
-              { id: "groups", label: "Groups" },
-            ] as { id: ProfileTab; label: string }[]
-          ).map((t) => {
-            const active = activeTab === t.id;
-            return (
-              <Pressable
-                key={t.id}
-                onPress={() => setActiveTab(t.id)}
-                style={{
-                  flex: 1,
-                  alignItems: "center",
-                  paddingVertical: 10,
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 13,
-                    color: active ? "#fa8231" : "#9e9890",
-                    fontWeight: active ? "700" : "600",
-                  }}
-                >
-                  {t.label}
-                </Text>
-                <Svg
-                  width={46}
-                  height={6}
-                  viewBox="0 0 46 6"
-                  style={{ marginTop: 4, opacity: active ? 1 : 0 }}
-                >
-                  <Path
-                    d="M1 3 Q6 0 11 3 T23 3 T35 3 T45 3"
-                    fill="none"
-                    stroke="#fa8231"
-                    strokeWidth={2}
-                    strokeLinecap="round"
-                  />
-                </Svg>
-              </Pressable>
-            );
-          })}
+          <View style={{ alignItems: "flex-start" }}>
+            <Text
+              style={{
+                fontSize: 14,
+                color: "#fa8231",
+                fontWeight: "800",
+              }}
+            >
+              Posts
+            </Text>
+            <Svg
+              width={44}
+              height={6}
+              viewBox="0 0 44 6"
+              style={{ marginTop: 3 }}
+            >
+              <Path
+                d="M1 3 Q6 0 11 3 T23 3 T35 3 T43 3"
+                fill="none"
+                stroke="#fa8231"
+                strokeWidth={2}
+                strokeLinecap="round"
+              />
+            </Svg>
+          </View>
         </View>
 
-        {/* Tab Content */}
+        {/* User Posts */}
         <View style={{ width: "100%", maxWidth: 620, alignSelf: "center" }}>
-          {activeTab === "posts" ? (
-            loadingPosts ? (
-              <ActivityIndicator color="#fa8231" style={{ paddingVertical: 40 }} />
-            ) : posts.length === 0 ? (
-              <EmptyDoodle
-                text="No public posts yet."
-                cta={
-                  isOwn
-                    ? {
-                        label: "Write your first post",
-                        onPress: () => router.push("/compose"),
-                      }
-                    : undefined
-                }
-              />
-            ) : (
-              posts.map((post) => (
-                <PostCard
-                  key={post.id}
-                  post={post}
-                  currentUserId={currentUserId}
-                  onCardPress={() =>
-                    router.push({
-                      pathname: "/post/[postId]",
-                      params: { postId: post.id },
-                    })
-                  }
-                  onTagOrMentionPress={(label) => {
-                    if (label.startsWith("#")) {
-                      router.push({
-                        pathname: "/hashtag/[tag]",
-                        params: { tag: label.slice(1) },
-                      });
-                    } else if (label.startsWith("@")) {
-                      router.push({
-                        pathname: "/profile/[username]",
-                        params: { username: label.slice(1) },
-                      });
-                    }
-                  }}
-                />
-              ))
-            )
-          ) : activeTab === "replies" ? (
-            loadingReplies ? (
-              <ActivityIndicator color="#fa8231" style={{ paddingVertical: 40 }} />
-            ) : replies.length === 0 ? (
-              <EmptyDoodle text="No replies yet." />
-            ) : (
-              <View style={{ padding: 16, gap: 10 }}>
-                {replies.map((r) => (
-                  <Pressable
-                    key={r.id}
-                    onPress={() =>
-                      router.push({
-                        pathname: "/post/[postId]",
-                        params: { postId: r.post_id },
-                      })
-                    }
-                    style={{
-                      borderRadius: 16,
-                      borderWidth: 1.3,
-                      borderColor: "#2e2c2a",
-                      backgroundColor: "#131315",
-                      padding: 14,
-                      gap: 4,
-                    }}
-                  >
-                    <Text style={{ fontSize: 13.5, color: "#f5f0e6" }}>
-                      {r.content}
-                    </Text>
-                    <Text style={{ fontSize: 11, color: "#9e9890" }}>
-                      {new Date(r.created_at).toLocaleDateString()} · View thread →
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            )
-          ) : activeTab === "likes" ? (
-            loadingLikes ? (
-              <ActivityIndicator color="#fa8231" style={{ paddingVertical: 40 }} />
-            ) : likedPosts.length === 0 ? (
-              <EmptyDoodle text="No liked posts yet." />
-            ) : (
-              <View style={{ padding: 16, gap: 10 }}>
-                {likedPosts.map((row) => {
-                  const post = Array.isArray(row.posts) ? row.posts[0] : row.posts;
-                  if (!post) return null;
-                  return (
-                    <Pressable
-                      key={row.id}
-                      onPress={() =>
-                        router.push({
-                          pathname: "/post/[postId]",
-                          params: { postId: post.id },
-                        })
-                      }
-                      style={{
-                        borderRadius: 16,
-                        borderWidth: 1.3,
-                        borderColor: "#2e2c2a",
-                        backgroundColor: "#131315",
-                        padding: 14,
-                        gap: 4,
-                      }}
-                    >
-                      <Text
-                        style={{ fontSize: 13.5, color: "#f5f0e6" }}
-                        numberOfLines={3}
-                      >
-                        {post.content}
-                      </Text>
-                      <Text style={{ fontSize: 11, color: "#9e9890" }}>
-                        {new Date(post.created_at).toLocaleDateString()} · Open post →
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            )
-          ) : loadingGroups ? (
+          {loadingPosts ? (
             <ActivityIndicator color="#fa8231" style={{ paddingVertical: 40 }} />
-          ) : joinedGroups.length === 0 ? (
-            <EmptyDoodle text="Not in any communities yet." />
-          ) : (
-            <View style={{ padding: 16, gap: 10 }}>
-              {joinedGroups.map((row) => {
-                const comm = Array.isArray(row.communities)
-                  ? row.communities[0]
-                  : row.communities;
-                if (!comm) return null;
-                const isPrivate = comm.visibility === "private";
-                return (
-                  <Pressable
-                    key={row.id}
-                    onPress={() =>
-                      router.push({
-                        pathname: "/community/[communityId]",
-                        params: { communityId: comm.id },
-                      })
+          ) : posts.length === 0 ? (
+            <EmptyDoodle
+              text="No public posts yet."
+              cta={
+                isOwn
+                  ? {
+                      label: "Write your first post",
+                      onPress: () => router.push("/compose"),
                     }
-                    style={{
-                      borderRadius: 16,
-                      borderWidth: 1.3,
-                      borderColor: "#2e2c2a",
-                      backgroundColor: "#131315",
-                      padding: 14,
-                      gap: 4,
-                    }}
-                  >
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                      {isPrivate ? (
-                        <Lock size={13} color="#c8a34b" />
-                      ) : (
-                        <Globe size={13} color="#fa8231" />
-                      )}
-                      <Text style={{ fontSize: 13.5, fontWeight: "700", color: "#f5f0e6" }}>
-                        {comm.name}
-                      </Text>
-                    </View>
-                    {comm.description ? (
-                      <Text
-                        style={{ fontSize: 12, color: "#9e9890" }}
-                        numberOfLines={2}
-                      >
-                        {comm.description}
-                      </Text>
-                    ) : null}
-                    <Text style={{ fontSize: 11, color: "#9e9890" }}>
-                      {comm.member_count} members
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+                  : undefined
+              }
+            />
+          ) : (
+            posts.map((post) => (
+              <PostCard
+                key={post.id}
+                post={post}
+                currentUserId={currentUserId}
+                onCardPress={() =>
+                  router.push({
+                    pathname: "/post/[postId]",
+                    params: { postId: post.id },
+                  })
+                }
+                onTagOrMentionPress={(label) => {
+                  if (label.startsWith("#")) {
+                    router.push({
+                      pathname: "/hashtag/[tag]",
+                      params: { tag: label.slice(1) },
+                    });
+                  } else if (label.startsWith("@")) {
+                    router.push({
+                      pathname: "/profile/[username]",
+                      params: { username: label.slice(1) },
+                    });
+                  }
+                }}
+              />
+            ))
           )}
         </View>
       </ScrollView>
