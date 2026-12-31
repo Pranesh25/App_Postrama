@@ -250,7 +250,8 @@ export default function FeedScreen() {
                       Live competition
                     </Text>
                     <Text
-                      className="text-sm font-bold text-foreground dark:text-foreground-dark"
+                      className="text-sm font-bold"
+                      style={{ color: "#f5f0e6" }}
                       numberOfLines={1}
                     >
                       {activeCompetition.title}

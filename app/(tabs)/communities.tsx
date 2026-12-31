@@ -199,16 +199,19 @@ export default function CommunitiesScreen() {
             </View>
             <View className="flex-1 gap-0.5">
               <View className="flex-row items-center gap-1.5">
-                <Text className="text-sm font-bold text-foreground dark:text-foreground-dark">
+                <Text className="text-sm font-bold text-featured-fg">
                   Compete
                 </Text>
-                <View className="rounded-full bg-primary/15 px-2 py-0.5">
+                <View className="rounded-full bg-primary/20 px-2 py-0.5">
                   <Text className="text-[10px] font-bold text-primary">
                     Official
                   </Text>
                 </View>
               </View>
-              <Text className="text-xs text-muted-foreground dark:text-muted-foreground-dark">
+              <Text
+                className="text-xs"
+                style={{ color: "#b8b2a8" }}
+              >
                 Original posts & community competitions
               </Text>
             </View>
