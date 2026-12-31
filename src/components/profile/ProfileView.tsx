@@ -386,7 +386,9 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
                 strokeDasharray="4 3"
               />
             </Svg>
-            <Settings size={16} color="#fa8231" />
+            <View style={{ zIndex: 1 }}>
+              <Settings size={16} color="#fa8231" />
+            </View>
           </Pressable>
         ) : null}
       </View>
