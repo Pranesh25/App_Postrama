@@ -147,12 +147,15 @@ export default function JournalScreen() {
   // Voice Recorder + live AnalyserNode waveform state
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
+  const [activeMicLabel, setActiveMicLabel] = useState("");
   const [waveBars, setWaveBars] = useState<number[]>(() => Array(16).fill(12));
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordChunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recordStartRef = useRef<number>(0);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const vizStreamRef = useRef<MediaStream | null>(null);
+  const maxPeakRef = useRef<number>(0);
   const waveRafRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -413,7 +416,8 @@ export default function JournalScreen() {
     input.click();
   };
 
-  // Live Microphone Voice Recorder with real-time AudioContext waveform + reliable playback
+  // Live Microphone Voice Recorder with permission check, isolated viz stream,
+  // active mic label, and silence/peak detection
   const handleToggleVoiceRecord = async () => {
     setNotice(null);
     if (Platform.OS !== "web" || typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
@@ -430,14 +434,27 @@ export default function JournalScreen() {
         cancelAnimationFrame(waveRafRef.current);
         waveRafRef.current = null;
       }
-      if (audioCtxRef.current) {
-        void audioCtxRef.current.close().catch(() => {});
-        audioCtxRef.current = null;
-      }
+      // Stop MediaRecorder FIRST so final audio chunk flushes cleanly before releasing tracks
       mediaRecorderRef.current?.stop();
       setIsRecording(false);
       setWaveBars(Array(16).fill(12));
       return;
+    }
+
+    // 1. Check microphone permission state up front when browser supports Permissions API
+    try {
+      const permStatus = await navigator.permissions?.query?.({
+        name: "microphone" as PermissionName,
+      });
+      if (permStatus?.state === "denied") {
+        setNotice({
+          text: "Microphone permission is blocked. Click the lock/mic icon in your browser address bar to allow it.",
+          isError: true,
+        });
+        return;
+      }
+    } catch {
+      // Some browsers don't support querying 'microphone' permission — continue to getUserMedia
     }
 
     try {
@@ -445,40 +462,64 @@ export default function JournalScreen() {
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
-          autoGainControl: true,
+          autoGainControl: false,
         },
       });
 
-      // Set up live waveform visualizer driven by actual mic volume
+      const audioTrack = stream.getAudioTracks()[0];
+      if (!audioTrack || audioTrack.readyState !== "live") {
+        stream.getTracks().forEach((t) => t.stop());
+        setNotice({
+          text: "Microphone is not active. Check your mic connection or system sound settings.",
+          isError: true,
+        });
+        return;
+      }
+
+      audioTrack.enabled = true;
+      setActiveMicLabel(audioTrack.label || "Microphone");
+      maxPeakRef.current = 0;
+
+      // 2. Clone stream for the live waveform visualizer so MediaRecorder gets an untouched stream
       try {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const vizStream = stream.clone();
+        vizStreamRef.current = vizStream;
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (AudioCtx) {
           const ctx = new AudioCtx();
-          const source = ctx.createMediaStreamSource(stream);
+          if (ctx.state === "suspended") {
+            await ctx.resume().catch(() => {});
+          }
+          const source = ctx.createMediaStreamSource(vizStream);
           const analyser = ctx.createAnalyser();
-          analyser.fftSize = 64;
+          analyser.fftSize = 128;
           source.connect(analyser);
           audioCtxRef.current = ctx;
 
           const dataArr = new Uint8Array(analyser.frequencyBinCount);
           const tick = () => {
             analyser.getByteFrequencyData(dataArr);
+            let peak = 0;
             const bars: number[] = [];
             for (let i = 0; i < 16; i += 1) {
-              const idx = Math.floor((i / 16) * Math.min(dataArr.length, 24));
+              const idx = Math.floor((i / 16) * Math.min(dataArr.length, 32));
               const v = dataArr[idx] ?? 0;
+              if (v > peak) peak = v;
               bars.push(Math.max(14, Math.min(100, Math.round((v / 255) * 100))));
             }
+            if (peak > maxPeakRef.current) maxPeakRef.current = peak;
             setWaveBars(bars);
             waveRafRef.current = requestAnimationFrame(tick);
           };
           waveRafRef.current = requestAnimationFrame(tick);
         }
       } catch {
-        // Fallback gently if Web Audio API is unavailable
+        // Waveform visualizer is optional — recording still proceeds
       }
 
-      // Choose the best supported MIME type (or let browser pick its default)
+      // 3. Choose the best supported MIME type (or let browser pick its default)
       const candidates = [
         "audio/webm;codecs=opus",
         "audio/webm",
@@ -503,9 +544,16 @@ export default function JournalScreen() {
       };
 
       recorder.onstop = () => {
+        // Now release BOTH recording and visualizer streams cleanly
         stream.getTracks().forEach((t) => t.stop());
+        vizStreamRef.current?.getTracks().forEach((t) => t.stop());
+        vizStreamRef.current = null;
+        if (audioCtxRef.current) {
+          void audioCtxRef.current.close().catch(() => {});
+          audioCtxRef.current = null;
+        }
+
         const durationSec = Math.max(1, Math.round((Date.now() - recordStartRef.current) / 1000));
-        // Preserve the EXACT mimeType emitted by MediaRecorder so playback always decodes cleanly
         const actualMime =
           recorder.mimeType || chosen || recordChunksRef.current[0]?.type || "audio/webm";
         const uploadMime = actualMime.split(";")[0] || "audio/webm";
@@ -514,7 +562,16 @@ export default function JournalScreen() {
         if (blob.size < 100) {
           setNotice({ text: "Recording was too short or empty. Try again.", isError: true });
           setRecordSeconds(0);
+          setActiveMicLabel("");
           return;
+        }
+
+        // Warn honestly if the selected mic produced pure silence
+        if (audioTrack.muted || maxPeakRef.current < 4) {
+          setNotice({
+            text: `No sound detected from "${audioTrack.label || "your mic"}". Check if your mic is muted or pick another input in browser settings.`,
+            isError: true,
+          });
         }
 
         const uri = URL.createObjectURL(blob);
@@ -530,17 +587,23 @@ export default function JournalScreen() {
           },
         ]);
         setRecordSeconds(0);
+        setActiveMicLabel("");
       };
 
       mediaRecorderRef.current = recorder;
-      // Flush audio chunks every 250ms so blobs always contain valid playable frames
       recorder.start(250);
       setIsRecording(true);
       recordTimerRef.current = setInterval(() => {
         setRecordSeconds(Math.floor((Date.now() - recordStartRef.current) / 1000));
       }, 400);
-    } catch {
-      setNotice({ text: "Allow microphone access to record a voice note.", isError: true });
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === "NotAllowedError"
+          ? "Microphone permission was denied. Allow mic access in your browser bar."
+          : err instanceof Error && err.name === "NotFoundError"
+            ? "No microphone was found on this device."
+            : "Allow microphone access to record a voice note.";
+      setNotice({ text: msg, isError: true });
     }
   };
 
@@ -1047,18 +1110,28 @@ export default function JournalScreen() {
                         paddingVertical: 11,
                       }}
                     >
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                        <View
-                          style={{
-                            width: 9,
-                            height: 9,
-                            borderRadius: 5,
-                            backgroundColor: "#ef4444",
-                          }}
-                        />
-                        <Text style={{ fontSize: 12, fontWeight: "800", color: "#fca5a5" }}>
-                          REC {formatSec(recordSeconds)}
-                        </Text>
+                      <View style={{ gap: 2 }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                          <View
+                            style={{
+                              width: 9,
+                              height: 9,
+                              borderRadius: 5,
+                              backgroundColor: "#ef4444",
+                            }}
+                          />
+                          <Text style={{ fontSize: 12, fontWeight: "800", color: "#fca5a5" }}>
+                            REC {formatSec(recordSeconds)}
+                          </Text>
+                        </View>
+                        {activeMicLabel ? (
+                          <Text
+                            numberOfLines={1}
+                            style={{ fontSize: 9.5, color: "#9e9890", maxWidth: 140 }}
+                          >
+                            {activeMicLabel}
+                          </Text>
+                        ) : null}
                       </View>
 
                       <View
