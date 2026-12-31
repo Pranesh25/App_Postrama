@@ -44,6 +44,37 @@ const TEXT_COLORS = [
   { value: "#9e9890", label: "Muted" },
 ];
 
+export const CODE_LANGUAGES: Array<{ value: string; label: string }> = [
+  { value: "plaintext", label: "Plain Text" },
+  { value: "javascript", label: "JavaScript" },
+  { value: "typescript", label: "TypeScript" },
+  { value: "python", label: "Python" },
+  { value: "java", label: "Java" },
+  { value: "c", label: "C" },
+  { value: "cpp", label: "C++" },
+  { value: "csharp", label: "C#" },
+  { value: "go", label: "Go" },
+  { value: "rust", label: "Rust" },
+  { value: "ruby", label: "Ruby" },
+  { value: "php", label: "PHP" },
+  { value: "swift", label: "Swift" },
+  { value: "kotlin", label: "Kotlin" },
+  { value: "sql", label: "SQL" },
+  { value: "html", label: "HTML" },
+  { value: "css", label: "CSS" },
+  { value: "bash", label: "Bash / Shell" },
+  { value: "json", label: "JSON" },
+  { value: "yaml", label: "YAML" },
+  { value: "markdown", label: "Markdown" },
+];
+
+export const CODE_THEMES = [
+  { value: "midnight", label: "Midnight" },
+  { value: "paper", label: "Paper" },
+  { value: "dracula", label: "Dracula" },
+] as const;
+export type CodeTheme = (typeof CODE_THEMES)[number]["value"];
+
 const HEADING_OPTIONS = ["P", "H1", "H2", "H3", "H4", "H5"] as const;
 type HeadingOpt = (typeof HEADING_OPTIONS)[number];
 
@@ -134,15 +165,36 @@ const EDITOR_CSS = `
 .postrama-rich-editor li { margin: 0.25rem 0; }
 .postrama-rich-editor a { color: #fa8231; text-decoration: underline; }
 .postrama-rich-editor pre {
-  background: #131315;
+  background: #0d1117;
   border: 1.2px solid #2e2c2a;
   border-radius: 12px;
-  padding: 12px 14px;
+  padding: 14px 16px;
   overflow-x: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 13.5px;
+  line-height: 1.6;
   color: #f5f0e6;
   margin: 0.85rem 0;
+  white-space: pre;
+  tab-size: 2;
+}
+.postrama-rich-editor pre[data-theme="paper"] {
+  background: #f8f6f1;
+  border-color: #d6d0c4;
+  color: #1f1e1c;
+}
+.postrama-rich-editor pre[data-theme="dracula"] {
+  background: #282a36;
+  border-color: #6272a4;
+  color: #f8f8f2;
+}
+.postrama-rich-editor pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  border-radius: 0;
+  font-size: inherit;
+  font-family: inherit;
 }
 .postrama-rich-editor code {
   background: rgba(200,163,75,0.14);
@@ -151,6 +203,60 @@ const EDITOR_CSS = `
   border-radius: 5px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.92em;
+}
+.postrama-code-wrapper {
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1.2px solid #2e2c2a;
+  margin: 0.9rem 0;
+  background: #0d1117;
+}
+.postrama-code-wrapper[data-theme="paper"] {
+  background: #f8f6f1;
+  border-color: #d6d0c4;
+}
+.postrama-code-wrapper[data-theme="dracula"] {
+  background: #282a36;
+  border-color: #6272a4;
+}
+.postrama-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 12px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border-bottom: 1px solid rgba(255,255,255,0.08);
+  color: #9e9890;
+  background: rgba(255,255,255,0.03);
+}
+.postrama-code-wrapper[data-theme="paper"] .postrama-code-header {
+  color: #57534e;
+  border-bottom-color: #e4ded3;
+  background: #efece4;
+}
+.postrama-code-wrapper[data-theme="dracula"] .postrama-code-header {
+  color: #bd93f9;
+  border-bottom-color: rgba(98,114,164,0.45);
+  background: #21222c;
+}
+.postrama-code-copy-btn {
+  background: transparent;
+  border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 7px;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 9px;
+  cursor: pointer;
+}
+.postrama-code-wrapper[data-theme="paper"] .postrama-code-copy-btn {
+  border-color: #c8c2b8;
+}
+.postrama-code-wrapper pre {
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
 }
 .postrama-rich-editor hr {
   border: none;
@@ -243,6 +349,12 @@ export function RichBlogEditor({
   const [showColorMenu, setShowColorMenu] = useState(false);
   const [uploadingImg, setUploadingImg] = useState(false);
 
+  // Active Code Block tracking (dedicated control bar when caret is inside <pre>)
+  const activePreRef = useRef<HTMLElement | null>(null);
+  const [codeLang, setCodeLang] = useState("plaintext");
+  const [codeTheme, setCodeTheme] = useState<CodeTheme>("midnight");
+  const [codeCopied, setCodeCopied] = useState(false);
+
   // Slash command menu state
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashQuery, setSlashQuery] = useState("");
@@ -314,10 +426,12 @@ export function RichBlogEditor({
     let block: ActiveFormats["block"] = "P";
     let inUl = false;
     let inOl = false;
+    let foundPre: HTMLElement | null = null;
     while (cur && cur !== el) {
       const tag = (cur as HTMLElement).tagName?.toUpperCase();
       if (tag === "UL") inUl = true;
       if (tag === "OL") inOl = true;
+      if (tag === "PRE" && !foundPre) foundPre = cur as HTMLElement;
       if (
         block === "P" &&
         (tag === "H1" ||
@@ -334,6 +448,16 @@ export function RichBlogEditor({
     }
     if (inOl) block = "OL";
     else if (inUl) block = "UL";
+
+    activePreRef.current = foundPre;
+    if (foundPre) {
+      const t = foundPre.getAttribute("data-theme") as CodeTheme | null;
+      setCodeTheme(t === "paper" || t === "dracula" ? t : "midnight");
+      const codeEl = foundPre.querySelector("code");
+      const cls = codeEl?.className || "";
+      const m = cls.match(/language-([a-z0-9]+)/i);
+      setCodeLang(m ? m[1].toLowerCase() : "plaintext");
+    }
 
     let align: ActiveFormats["align"] = "left";
     try {
@@ -447,13 +571,124 @@ export function RichBlogEditor({
     exec("createLink", safeUrl);
   }, [saveSelection, exec]);
 
-  const handleCodeBlock = useCallback(() => {
-    if (Platform.OS !== "web" || typeof document === "undefined") return;
-    restoreSelection();
-    document.execCommand("insertHTML", false, "<pre><code>// your code here</code></pre><p><br></p>");
+  const exitCodeBlockToNewLine = useCallback((pre: HTMLElement) => {
+    if (Platform.OS !== "web" || typeof document === "undefined" || typeof window === "undefined") {
+      return;
+    }
+    const p = document.createElement("p");
+    p.innerHTML = "<br>";
+    pre.insertAdjacentElement("afterend", p);
+    const range = document.createRange();
+    range.setStart(p, 0);
+    range.collapse(true);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    savedRangeRef.current = range.cloneRange();
+    activePreRef.current = null;
     emitChange();
     syncActiveFormats();
-  }, [restoreSelection, emitChange, syncActiveFormats]);
+  }, [emitChange, syncActiveFormats]);
+
+  const handleCodeBlock = useCallback(() => {
+    if (Platform.OS !== "web" || typeof document === "undefined" || typeof window === "undefined") {
+      return;
+    }
+    restoreSelection();
+    // Toggle off cleanly if caret is already inside a <pre> code block
+    if (activePreRef.current) {
+      exitCodeBlockToNewLine(activePreRef.current);
+      return;
+    }
+
+    const sel = window.getSelection();
+    const selectedText = sel ? sel.toString() : "";
+    const pre = document.createElement("pre");
+    pre.setAttribute("data-theme", "midnight");
+    const code = document.createElement("code");
+    code.className = "language-plaintext";
+    code.textContent = selectedText || "";
+    pre.appendChild(code);
+
+    const trailing = document.createElement("p");
+    trailing.innerHTML = "<br>";
+
+    const el = editorRef.current;
+    if (!el) return;
+
+    if (sel && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0);
+      if (el.contains(range.commonAncestorContainer)) {
+        range.deleteContents();
+        // Insert after the current direct child block if inside a <p>/<div>
+        let blockNode: Node | null = range.startContainer;
+        while (blockNode && blockNode.parentNode !== el) {
+          blockNode = blockNode.parentNode;
+        }
+        if (blockNode && blockNode.parentNode === el) {
+          const isEmptyBlock = (blockNode.textContent || "").trim() === "";
+          if (isEmptyBlock) {
+            el.replaceChild(pre, blockNode);
+          } else {
+            (blockNode as HTMLElement).insertAdjacentElement("afterend", pre);
+          }
+        } else {
+          el.appendChild(pre);
+        }
+      } else {
+        el.appendChild(pre);
+      }
+    } else {
+      el.appendChild(pre);
+    }
+
+    pre.insertAdjacentElement("afterend", trailing);
+
+    // Place caret directly inside <code>
+    const innerRange = document.createRange();
+    innerRange.selectNodeContents(code);
+    innerRange.collapse(false);
+    sel?.removeAllRanges();
+    sel?.addRange(innerRange);
+    savedRangeRef.current = innerRange.cloneRange();
+    activePreRef.current = pre;
+
+    emitChange();
+    syncActiveFormats();
+  }, [restoreSelection, exitCodeBlockToNewLine, emitChange, syncActiveFormats]);
+
+  const handleSetCodeLanguage = useCallback((lang: string) => {
+    setCodeLang(lang);
+    const pre = activePreRef.current;
+    if (!pre) return;
+    let code = pre.querySelector("code");
+    if (!code) {
+      code = document.createElement("code");
+      code.textContent = pre.textContent || "";
+      pre.innerHTML = "";
+      pre.appendChild(code);
+    }
+    code.className = `language-${lang}`;
+    emitChange();
+  }, [emitChange]);
+
+  const handleSetCodeTheme = useCallback((theme: CodeTheme) => {
+    setCodeTheme(theme);
+    const pre = activePreRef.current;
+    if (!pre) return;
+    pre.setAttribute("data-theme", theme);
+    emitChange();
+  }, [emitChange]);
+
+  const handleCopyCodeBlock = useCallback(() => {
+    const pre = activePreRef.current;
+    if (!pre || typeof navigator === "undefined" || !navigator.clipboard) return;
+    const text = pre.textContent || "";
+    void navigator.clipboard.writeText(text).then(() => {
+      setCodeCopied(true);
+      setTimeout(() => setCodeCopied(false), 1800);
+    });
+  }, []);
 
   const handleYouTube = useCallback(() => {
     if (Platform.OS !== "web" || typeof window === "undefined") return;
@@ -597,20 +832,46 @@ export function RichBlogEditor({
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!slashOpen || filteredSlashCommands.length === 0) return;
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setSlashIndex((i) => (i + 1) % filteredSlashCommands.length);
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setSlashIndex((i) => (i - 1 + filteredSlashCommands.length) % filteredSlashCommands.length);
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      const picked = filteredSlashCommands[slashIndex] ?? filteredSlashCommands[0];
-      if (picked) runSlashCommand(picked.id);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      setSlashOpen(false);
+    if (slashOpen && filteredSlashCommands.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSlashIndex((i) => (i + 1) % filteredSlashCommands.length);
+        return;
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSlashIndex((i) => (i - 1 + filteredSlashCommands.length) % filteredSlashCommands.length);
+        return;
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const picked = filteredSlashCommands[slashIndex] ?? filteredSlashCommands[0];
+        if (picked) runSlashCommand(picked.id);
+        return;
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        setSlashOpen(false);
+        return;
+      }
+    }
+
+    // Proper Enter & Tab behavior inside <pre><code> blocks!
+    if (activePreRef.current && Platform.OS === "web" && typeof document !== "undefined") {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        document.execCommand("insertText", false, "\n");
+        emitChange();
+        return;
+      }
+      if (e.key === "Tab") {
+        e.preventDefault();
+        document.execCommand("insertText", false, "  ");
+        emitChange();
+        return;
+      }
+      if (e.key === "Enter" && e.shiftKey) {
+        e.preventDefault();
+        exitCodeBlockToNewLine(activePreRef.current);
+        return;
+      }
     }
   };
 
@@ -842,6 +1103,122 @@ export function RichBlogEditor({
                 },
               })
             )}
+          </View>
+        ) : null}
+        {/* Dedicated Code Block Controls Bar (appears whenever caret is inside a code block!) */}
+        {activeFormats.block === "PRE" ? (
+          <View
+            style={{
+              flexDirection: "row",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              borderTopWidth: 1,
+              borderTopColor: "#262523",
+              paddingTop: 7,
+              marginTop: 2,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <Text style={{ fontSize: 11, fontWeight: "800", color: "#c8a34b" }}>
+                CODE BLOCK
+              </Text>
+              {React.createElement(
+                "select",
+                {
+                  value: codeLang,
+                  onChange: (ev: React.ChangeEvent<HTMLSelectElement>) =>
+                    handleSetCodeLanguage(ev.target.value),
+                  style: {
+                    backgroundColor: "#0a0a0b",
+                    color: "#f5f0e6",
+                    border: "1px solid #2e2c2a",
+                    borderRadius: 8,
+                    padding: "4px 8px",
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  },
+                },
+                CODE_LANGUAGES.map((l) =>
+                  React.createElement("option", { key: l.value, value: l.value }, l.label)
+                )
+              )}
+
+              <View style={{ flexDirection: "row", gap: 4 }}>
+                {CODE_THEMES.map((t) =>
+                  React.createElement(
+                    "button",
+                    {
+                      key: t.value,
+                      type: "button",
+                      onMouseDown: (ev: React.MouseEvent) => {
+                        ev.preventDefault();
+                        handleSetCodeTheme(t.value);
+                      },
+                      style: {
+                        borderRadius: 999,
+                        border: `1px solid ${codeTheme === t.value ? "#fa8231" : "#2e2c2a"}`,
+                        backgroundColor:
+                          codeTheme === t.value ? "rgba(250,130,49,0.2)" : "#0a0a0b",
+                        color: codeTheme === t.value ? "#fa8231" : "#c8c2b8",
+                        fontSize: 11,
+                        fontWeight: 700,
+                        padding: "3px 9px",
+                        cursor: "pointer",
+                      },
+                    },
+                    t.label
+                  )
+                )}
+              </View>
+            </View>
+
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              {React.createElement(
+                "button",
+                {
+                  type: "button",
+                  onMouseDown: (ev: React.MouseEvent) => {
+                    ev.preventDefault();
+                    handleCopyCodeBlock();
+                  },
+                  style: {
+                    borderRadius: 8,
+                    border: `1px solid ${codeCopied ? "#10b981" : "#2e2c2a"}`,
+                    backgroundColor: codeCopied ? "rgba(16,185,129,0.16)" : "#0a0a0b",
+                    color: codeCopied ? "#6ee7b7" : "#f5f0e6",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    padding: "4px 10px",
+                    cursor: "pointer",
+                  },
+                },
+                codeCopied ? "Copied ✓" : "Copy"
+              )}
+              {React.createElement(
+                "button",
+                {
+                  type: "button",
+                  onMouseDown: (ev: React.MouseEvent) => {
+                    ev.preventDefault();
+                    if (activePreRef.current) exitCodeBlockToNewLine(activePreRef.current);
+                  },
+                  style: {
+                    borderRadius: 8,
+                    border: "1px solid #2e2c2a",
+                    backgroundColor: "#0a0a0b",
+                    color: "#9e9890",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    padding: "4px 9px",
+                    cursor: "pointer",
+                  },
+                },
+                "Exit block ↓"
+              )}
+            </View>
           </View>
         ) : null}
       </View>

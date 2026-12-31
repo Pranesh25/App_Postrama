@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -15,7 +15,7 @@ import { router, useLocalSearchParams, type Href } from "expo-router";
 import { ArrowLeft, Clock, Share2 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "@/components/ui/Avatar";
-import { ensureRichEditorStyles } from "@/components/blog/RichBlogEditor";
+import { CODE_LANGUAGES, ensureRichEditorStyles } from "@/components/blog/RichBlogEditor";
 import { ShareVideoModal } from "@/components/video/ShareVideoModal";
 import { supabase } from "@/integrations/supabase/client";
 import { getAppUrl } from "@/lib/utils/appUrl";
@@ -192,6 +192,7 @@ export default function BlogArticleScreen() {
   const { articleId } = useLocalSearchParams<{ articleId: string }>();
   const [progress, setProgress] = useState(0);
   const [shareOpen, setShareOpen] = useState(false);
+  const htmlContainerRef = useRef<HTMLDivElement | null>(null);
 
   const { data: article, isLoading } = useQuery({
     queryKey: ["blog-article-v2", articleId],
@@ -247,6 +248,55 @@ export default function BlogArticleScreen() {
       document.title = `${article.title} — Postrama Blog`;
     }
   }, [article?.title]);
+
+  // Enhance published <pre><code> blocks with header bar, language label, theme & working Copy button
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof document === "undefined") return;
+    const container = htmlContainerRef.current;
+    if (!container) return;
+
+    const pres = Array.from(container.querySelectorAll("pre"));
+    pres.forEach((pre) => {
+      if (pre.parentElement?.classList.contains("postrama-code-wrapper")) return;
+      const theme = pre.getAttribute("data-theme") || "midnight";
+      const codeEl = pre.querySelector("code");
+      const cls = codeEl?.className || "";
+      const match = cls.match(/language-([a-z0-9]+)/i);
+      const langSlug = match ? match[1].toLowerCase() : "plaintext";
+      const langLabel =
+        CODE_LANGUAGES.find((l) => l.value === langSlug)?.label || langSlug.toUpperCase();
+
+      const wrapper = document.createElement("div");
+      wrapper.className = "postrama-code-wrapper";
+      wrapper.setAttribute("data-theme", theme);
+
+      const header = document.createElement("div");
+      header.className = "postrama-code-header";
+
+      const labelSpan = document.createElement("span");
+      labelSpan.textContent = langLabel;
+
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "postrama-code-copy-btn";
+      copyBtn.textContent = "Copy";
+      copyBtn.onclick = () => {
+        const text = codeEl?.textContent || pre.textContent || "";
+        void navigator.clipboard?.writeText(text).then(() => {
+          copyBtn.textContent = "Copied ✓";
+          setTimeout(() => {
+            copyBtn.textContent = "Copy";
+          }, 1800);
+        });
+      };
+
+      header.appendChild(labelSpan);
+      header.appendChild(copyBtn);
+      pre.parentNode?.insertBefore(wrapper, pre);
+      wrapper.appendChild(header);
+      wrapper.appendChild(pre);
+    });
+  }, [article?.content]);
 
   const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
@@ -434,6 +484,7 @@ export default function BlogArticleScreen() {
             <View style={{ gap: 14 }}>
               {Platform.OS === "web" && /<[a-z][\s\S]*>/i.test(article.content)
                 ? React.createElement("div", {
+                    ref: htmlContainerRef,
                     className: "postrama-rich-editor",
                     dangerouslySetInnerHTML: { __html: article.content },
                   })
