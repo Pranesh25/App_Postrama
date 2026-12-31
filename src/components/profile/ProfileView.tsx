@@ -26,13 +26,14 @@ import {
   Lock,
   MapPin,
   PenSquare,
-  Settings,
   Share2,
   Trash2,
+  X,
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { AvatarCropModal } from "@/components/profile/AvatarCropModal";
+import { VideoTrimModal } from "@/components/profile/VideoTrimModal";
 import { Avatar } from "@/components/ui/Avatar";
 import { EarlyAdopterBadge, VerifiedTick } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -42,9 +43,13 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   clearProfileHeroMedia,
   compressSquareAvatarFromUri,
+  MAX_AVATAR_BUCKET_BYTES,
+  MAX_HERO_VIDEO_SECONDS,
+  MAX_TRIMMABLE_VIDEO_SECONDS,
+  readVideoDurationWeb,
+  removeProfileAvatar,
   uploadHeroVideo,
   uploadOptimizedAvatar,
-  uploadOptimizedHeroImage,
 } from "@/lib/data/mediaUpload";
 import {
   fetchPostsByUserId,
@@ -73,6 +78,11 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
   const [activeTab, setActiveTab] = useState<ProfileTab>("posts");
   const [copiedShare, setCopiedShare] = useState(false);
   const [cropSourceUri, setCropSourceUri] = useState<string | null>(null);
+  const [trimTarget, setTrimTarget] = useState<{
+    file: Blob;
+    durationSec: number;
+  } | null>(null);
+  const [trimUploadError, setTrimUploadError] = useState<string | null>(null);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [bgUploading, setBgUploading] = useState(false);
   const [mediaMenuOpen, setMediaMenuOpen] = useState(false);
@@ -80,6 +90,13 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
     kind: "error" | "ok";
     text: string;
   } | null>(null);
+
+  // Auto-dismiss upload errors & confirmations so they never stay stuck until refresh.
+  useEffect(() => {
+    if (!mediaNotice) return;
+    const timer = setTimeout(() => setMediaNotice(null), 6000);
+    return () => clearTimeout(timer);
+  }, [mediaNotice]);
 
   // Fix web browser tab title so /profile never stays stuck on "Postrama — Feed".
   useEffect(() => {
@@ -208,85 +225,6 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
     }
   };
 
-  // Smart single media picker: image -> avatar cropper, video (<=5s) -> hero background.
-  const handlePickSmartMedia = async () => {
-    if (!isOwn || !currentUserId) return;
-    setMediaNotice(null);
-    try {
-      if (Platform.OS === "web" && typeof document !== "undefined") {
-        const input = document.createElement("input");
-        input.type = "file";
-        input.accept = "image/jpeg,image/png,image/webp,video/mp4,video/webm";
-        input.onchange = async () => {
-          const file = input.files?.[0];
-          if (!file) return;
-          if (file.type.startsWith("video/")) {
-            setBgUploading(true);
-            try {
-              await uploadHeroVideo(currentUserId, file);
-              await queryClient.invalidateQueries({ queryKey: ["profile-detail"] });
-              setMediaNotice({
-                kind: "ok",
-                text: `Background video updated (${(file.size / 1024).toFixed(0)} KB)!`,
-              });
-            } catch (err) {
-              setMediaNotice({
-                kind: "error",
-                text: err instanceof Error ? err.message : "Could not upload video.",
-              });
-            } finally {
-              setBgUploading(false);
-            }
-            return;
-          }
-          const reader = new FileReader();
-          reader.onload = () => {
-            if (typeof reader.result === "string") {
-              setCropSourceUri(reader.result);
-            }
-          };
-          reader.readAsDataURL(file);
-        };
-        input.click();
-        return;
-      }
-
-      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) {
-        setMediaNotice({ kind: "error", text: "Allow media access to upload photo or video." });
-        return;
-      }
-      const picked = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["images", "videos"],
-        videoMaxDuration: 5,
-        quality: 0.78,
-      });
-      if (!picked.canceled && picked.assets[0]) {
-        const asset = picked.assets[0];
-        if (asset.type === "video") {
-          setBgUploading(true);
-          try {
-            const resp = await fetch(asset.uri);
-            const blob = await resp.blob();
-            const sec = asset.duration ? asset.duration / 1000 : undefined;
-            await uploadHeroVideo(currentUserId, blob, sec);
-            await queryClient.invalidateQueries({ queryKey: ["profile-detail"] });
-            setMediaNotice({ kind: "ok", text: "Background video updated!" });
-          } finally {
-            setBgUploading(false);
-          }
-        } else {
-          setCropSourceUri(asset.uri);
-        }
-      }
-    } catch (err) {
-      setMediaNotice({
-        kind: "error",
-        text: err instanceof Error ? err.message : "Could not update media.",
-      });
-    }
-  };
-
   const handlePickAvatar = async () => {
     if (!isOwn || !currentUserId) return;
     setMediaNotice(null);
@@ -360,39 +298,62 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
     }
   };
 
-  const handlePickHeroMedia = async () => {
+  const handleRemoveAvatar = async () => {
+    if (!isOwn || !currentUserId) return;
+    setAvatarUploading(true);
+    setMediaNotice(null);
+    try {
+      await removeProfileAvatar(currentUserId);
+      await queryClient.invalidateQueries({ queryKey: ["profile-detail"] });
+      setMediaNotice({ kind: "ok", text: "Profile photo removed." });
+    } catch (err) {
+      setMediaNotice({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Could not remove photo.",
+      });
+    } finally {
+      setAvatarUploading(false);
+    }
+  };
+
+  const handlePickBackgroundVideo = async () => {
     if (!isOwn || !currentUserId) return;
     setMediaNotice(null);
     try {
       if (Platform.OS === "web" && typeof document !== "undefined") {
         const input = document.createElement("input");
         input.type = "file";
-        input.accept = "video/mp4,video/webm,image/jpeg,image/png,image/webp";
+        input.accept = "video/mp4,video/webm,video/quicktime,video/*";
         input.onchange = async () => {
           const file = input.files?.[0];
           if (!file) return;
-          setBgUploading(true);
+          setMediaNotice(null);
           try {
-            if (file.type.startsWith("video/")) {
-              await uploadHeroVideo(currentUserId, file);
+            const dur = await readVideoDurationWeb(file);
+            if (dur > MAX_TRIMMABLE_VIDEO_SECONDS) {
               setMediaNotice({
-                kind: "ok",
-                text: `Looping background saved (${(file.size / 1024).toFixed(0)} KB)!`,
+                kind: "error",
+                text: `That video is ${dur.toFixed(1)}s long. Max allowed is 1 minute (60s).`,
               });
-            } else {
-              const objectUrl = URL.createObjectURL(file);
-              try {
-                await uploadOptimizedHeroImage(currentUserId, objectUrl);
-                setMediaNotice({ kind: "ok", text: "Optimized background image saved!" });
-              } finally {
-                URL.revokeObjectURL(objectUrl);
-              }
+              return;
             }
+            // Videos > 5s (up to 60s) OR > 3 MB open the 5-second trimmer & compressor.
+            if (dur > MAX_HERO_VIDEO_SECONDS || file.size > MAX_AVATAR_BUCKET_BYTES) {
+              setTrimUploadError(null);
+              setTrimTarget({ file, durationSec: dur });
+              return;
+            }
+            setBgUploading(true);
+            await uploadHeroVideo(currentUserId, file, dur);
             await queryClient.invalidateQueries({ queryKey: ["profile-detail"] });
+            setMediaNotice({
+              kind: "ok",
+              text: `Background video updated (${(file.size / 1024).toFixed(0)} KB)!`,
+            });
           } catch (err) {
             setMediaNotice({
               kind: "error",
-              text: err instanceof Error ? err.message : "Could not upload background.",
+              text: err instanceof Error ? err.message : "Could not upload video.",
             });
           } finally {
             setBgUploading(false);
@@ -404,34 +365,62 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
 
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        setMediaNotice({ kind: "error", text: "Allow media access to set a background." });
+        setMediaNotice({ kind: "error", text: "Allow media access to upload a video." });
         return;
       }
       const picked = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["videos", "images"],
+        mediaTypes: ["videos"],
+        allowsEditing: true,
         videoMaxDuration: 5,
         quality: 0.72,
       });
       if (!picked.canceled && picked.assets[0]) {
         setBgUploading(true);
         const asset = picked.assets[0];
-        if (asset.type === "video") {
-          const resp = await fetch(asset.uri);
-          const blob = await resp.blob();
-          const sec = asset.duration ? asset.duration / 1000 : undefined;
-          await uploadHeroVideo(currentUserId, blob, sec);
-          setMediaNotice({ kind: "ok", text: "Looping background saved!" });
-        } else {
-          await uploadOptimizedHeroImage(currentUserId, asset.uri);
-          setMediaNotice({ kind: "ok", text: "Background image saved!" });
+        const sec = asset.duration ? asset.duration / 1000 : undefined;
+        if (typeof sec === "number" && sec > MAX_TRIMMABLE_VIDEO_SECONDS) {
+          setMediaNotice({
+            kind: "error",
+            text: `That video is ${sec.toFixed(1)}s long. Max allowed is 1 minute (60s).`,
+          });
+          return;
         }
+        const resp = await fetch(asset.uri);
+        const blob = await resp.blob();
+        await uploadHeroVideo(currentUserId, blob, sec);
         await queryClient.invalidateQueries({ queryKey: ["profile-detail"] });
+        setMediaNotice({ kind: "ok", text: "Background video updated!" });
       }
     } catch (err) {
       setMediaNotice({
         kind: "error",
-        text: err instanceof Error ? err.message : "Could not update background.",
+        text: err instanceof Error ? err.message : "Could not update background video.",
       });
+    } finally {
+      setBgUploading(false);
+    }
+  };
+
+  const handleConfirmTrimmedVideo = async (
+    trimmedBlob: Blob,
+    trimmedDurationSec: number
+  ) => {
+    if (!currentUserId) return;
+    setBgUploading(true);
+    setTrimUploadError(null);
+    setMediaNotice(null);
+    try {
+      await uploadHeroVideo(currentUserId, trimmedBlob, trimmedDurationSec);
+      await queryClient.invalidateQueries({ queryKey: ["profile-detail"] });
+      setTrimTarget(null);
+      setMediaNotice({
+        kind: "ok",
+        text: `Saved 5s background loop (${Math.max(1, Math.round(trimmedBlob.size / 1024))} KB)!`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not upload trimmed video.";
+      setTrimUploadError(msg);
+      setMediaNotice({ kind: "error", text: msg });
     } finally {
       setBgUploading(false);
     }
@@ -444,11 +433,11 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
     try {
       await clearProfileHeroMedia(currentUserId);
       await queryClient.invalidateQueries({ queryKey: ["profile-detail"] });
-      setMediaNotice({ kind: "ok", text: "Background reset to doodles." });
+      setMediaNotice({ kind: "ok", text: "Background video removed." });
     } catch (err) {
       setMediaNotice({
         kind: "error",
-        text: err instanceof Error ? err.message : "Could not clear background.",
+        text: err instanceof Error ? err.message : "Could not remove background video.",
       });
     } finally {
       setBgUploading(false);
@@ -603,6 +592,7 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
           {profile.hero_video_url && Platform.OS === "web" ? (
             <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
               {React.createElement("video", {
+                key: profile.hero_video_url,
                 src: profile.hero_video_url,
                 autoPlay: true,
                 loop: true,
@@ -841,9 +831,12 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
 
                 {isOwn ? (
                   <Pressable
-                    onPress={() => setMediaMenuOpen(true)}
+                    onPress={() => {
+                      setMediaNotice(null);
+                      setMediaMenuOpen(true);
+                    }}
                     accessibilityRole="button"
-                    accessibilityLabel="Upload profile photo or 5s video background"
+                    accessibilityLabel="Profile photo and background video options"
                     style={({ pressed }) => [
                       {
                         position: "absolute",
@@ -900,6 +893,10 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
           {mediaNotice ? (
             <View
               style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
                 borderRadius: 10,
                 borderWidth: 1,
                 borderColor:
@@ -916,6 +913,7 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
             >
               <Text
                 style={{
+                  flex: 1,
                   fontSize: 12,
                   fontWeight: "600",
                   color: mediaNotice.kind === "error" ? "#fca5a5" : "#6ee7b7",
@@ -923,6 +921,17 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
               >
                 {mediaNotice.text}
               </Text>
+              <Pressable
+                onPress={() => setMediaNotice(null)}
+                accessibilityLabel="Dismiss message"
+                hitSlop={8}
+                style={{ padding: 2 }}
+              >
+                <X
+                  size={14}
+                  color={mediaNotice.kind === "error" ? "#fca5a5" : "#6ee7b7"}
+                />
+              </Pressable>
             </View>
           ) : null}
 
@@ -1333,7 +1342,20 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
         onConfirm={(blob) => void handleConfirmAvatarCrop(blob)}
       />
 
-      {/* Clean Camera Action Sheet (keeps top bar uncluttered: only Back & Share) */}
+      <VideoTrimModal
+        visible={Boolean(trimTarget)}
+        videoFile={trimTarget?.file ?? null}
+        durationSec={trimTarget?.durationSec ?? 5}
+        uploading={bgUploading}
+        externalError={trimUploadError}
+        onCancel={() => {
+          setTrimUploadError(null);
+          setTrimTarget(null);
+        }}
+        onConfirm={(blob, dur) => void handleConfirmTrimmedVideo(blob, dur)}
+      />
+
+      {/* Camera Action Sheet: 4 clear photo/video options */}
       <Modal
         visible={mediaMenuOpen}
         transparent
@@ -1362,14 +1384,30 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
               gap: 10,
             }}
           >
-            <Text style={{ fontSize: 16, fontWeight: "800", color: "#f5f0e6", marginBottom: 2 }}>
-              Customize Profile
-            </Text>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                marginBottom: 2,
+              }}
+            >
+              <Text style={{ fontSize: 16, fontWeight: "800", color: "#f5f0e6" }}>
+                Profile Media
+              </Text>
+              <Pressable
+                onPress={() => setMediaMenuOpen(false)}
+                accessibilityLabel="Close menu"
+                hitSlop={8}
+              >
+                <X size={18} color="#9e9890" />
+              </Pressable>
+            </View>
 
             <Pressable
               onPress={() => {
                 setMediaMenuOpen(false);
-                void handlePickSmartMedia();
+                void handlePickAvatar();
               }}
               style={{
                 flexDirection: "row",
@@ -1385,42 +1423,18 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
               <Camera size={18} color="#fa8231" />
               <View style={{ flex: 1 }}>
                 <Text style={{ fontSize: 14, fontWeight: "700", color: "#f5f0e6" }}>
-                  Upload photo or 5s video
+                  Update profile photo
                 </Text>
                 <Text style={{ fontSize: 11.5, color: "#9e9890" }}>
-                  Image → circle avatar (with crop) · Video (≤5s, ≤3 MB) → background
+                  Crop &amp; compress to 400×400 JPEG
                 </Text>
               </View>
             </Pressable>
 
-            {profile.hero_video_url || profile.hero_image_url ? (
-              <Pressable
-                onPress={() => {
-                  setMediaMenuOpen(false);
-                  void handleClearHeroMedia();
-                }}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 12,
-                  borderRadius: 14,
-                  backgroundColor: "#0a0a0b",
-                  borderWidth: 1,
-                  borderColor: "rgba(239,68,68,0.35)",
-                  padding: 14,
-                }}
-              >
-                <Trash2 size={18} color="#fca5a5" />
-                <Text style={{ fontSize: 14, fontWeight: "700", color: "#fca5a5" }}>
-                  Delete background video
-                </Text>
-              </Pressable>
-            ) : null}
-
             <Pressable
               onPress={() => {
                 setMediaMenuOpen(false);
-                router.push("/(tabs)/settings");
+                void handlePickBackgroundVideo();
               }}
               style={{
                 flexDirection: "row",
@@ -1429,13 +1443,95 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
                 borderRadius: 14,
                 backgroundColor: "#0a0a0b",
                 borderWidth: 1,
-                borderColor: "#262523",
+                borderColor: "rgba(200,163,75,0.45)",
                 padding: 14,
               }}
             >
-              <Settings size={18} color="#e8dec8" />
-              <Text style={{ fontSize: 14, fontWeight: "700", color: "#f5f0e6" }}>
-                Account settings
+              <Film size={18} color="#c8a34b" />
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 14, fontWeight: "700", color: "#f5f0e6" }}>
+                  Update background video
+                </Text>
+                <Text style={{ fontSize: 11.5, color: "#9e9890" }}>
+                  Up to 1 min · Trim any 5s loop (auto-compressed &lt; 3 MB)
+                </Text>
+              </View>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                if (!profile.avatar_url) return;
+                setMediaMenuOpen(false);
+                void handleRemoveAvatar();
+              }}
+              disabled={!profile.avatar_url}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 12,
+                borderRadius: 14,
+                backgroundColor: "#0a0a0b",
+                borderWidth: 1,
+                borderColor: profile.avatar_url
+                  ? "rgba(239,68,68,0.35)"
+                  : "#262523",
+                padding: 14,
+                opacity: profile.avatar_url ? 1 : 0.45,
+              }}
+            >
+              <Trash2 size={18} color={profile.avatar_url ? "#fca5a5" : "#9e9890"} />
+              <Text
+                style={{
+                  fontSize: 14,
+                  fontWeight: "700",
+                  color: profile.avatar_url ? "#fca5a5" : "#9e9890",
+                }}
+              >
+                Remove profile photo
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                if (!profile.hero_video_url && !profile.hero_image_url) return;
+                setMediaMenuOpen(false);
+                void handleClearHeroMedia();
+              }}
+              disabled={!profile.hero_video_url && !profile.hero_image_url}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 12,
+                borderRadius: 14,
+                backgroundColor: "#0a0a0b",
+                borderWidth: 1,
+                borderColor:
+                  profile.hero_video_url || profile.hero_image_url
+                    ? "rgba(239,68,68,0.35)"
+                    : "#262523",
+                padding: 14,
+                opacity: profile.hero_video_url || profile.hero_image_url ? 1 : 0.45,
+              }}
+            >
+              <Trash2
+                size={18}
+                color={
+                  profile.hero_video_url || profile.hero_image_url
+                    ? "#fca5a5"
+                    : "#9e9890"
+                }
+              />
+              <Text
+                style={{
+                  fontSize: 14,
+                  fontWeight: "700",
+                  color:
+                    profile.hero_video_url || profile.hero_image_url
+                      ? "#fca5a5"
+                      : "#9e9890",
+                }}
+              >
+                Remove background video
               </Text>
             </Pressable>
           </View>

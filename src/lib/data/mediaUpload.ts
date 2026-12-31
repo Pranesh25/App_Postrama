@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 const AVATAR_OUTPUT_SIZE = 400; // 400x400 crisp JPEG (~20-45 KB)
 const HERO_IMAGE_MAX_WIDTH = 960; // max 960px wide (~60-130 KB)
 export const MAX_HERO_VIDEO_SECONDS = 5.5; // slight grace over 5s
+export const MAX_TRIMMABLE_VIDEO_SECONDS = 60.5; // up to 1 minute -> offer 5s trimmer
 export const MAX_AVATAR_BUCKET_BYTES = 3 * 1024 * 1024; // matches Postgres bucket limit (3 MB)
 
 function requireClient() {
@@ -132,8 +133,9 @@ export async function uploadHeroVideo(
     );
   }
 
-  const mime =
-    fileOrBlob.type === "video/webm" ? "video/webm" : "video/mp4";
+  const mime = fileOrBlob.type.toLowerCase().startsWith("video/webm")
+    ? "video/webm"
+    : "video/mp4";
   const ext = mime === "video/webm" ? "webm" : "mp4";
   const otherExt = ext === "mp4" ? "webm" : "mp4";
   const path = `${userId}/hero-bg.${ext}`;
@@ -169,6 +171,22 @@ export async function uploadHeroVideo(
   return publicUrl;
 }
 
+export async function removeProfileAvatar(userId: string): Promise<void> {
+  const client = requireClient();
+  await client.storage
+    .from("avatars")
+    .remove([
+      `${userId}/avatar.jpg`,
+      `${userId}/avatar.png`,
+      `${userId}/avatar.webp`,
+    ]);
+  const { error } = await client
+    .from("profiles")
+    .update({ avatar_url: null })
+    .eq("id", userId);
+  if (error) throw error;
+}
+
 export async function clearProfileHeroMedia(userId: string): Promise<void> {
   const client = requireClient();
   // Delete actual stored files so zero orphan videos remain in Storage.
@@ -198,7 +216,7 @@ export async function compressSquareAvatarFromUri(
   return resp.blob();
 }
 
-function readVideoDurationWeb(blob: Blob): Promise<number> {
+export function readVideoDurationWeb(blob: Blob): Promise<number> {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(blob);
     const video = document.createElement("video");
