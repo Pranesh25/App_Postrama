@@ -1,9 +1,12 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Platform,
   Pressable,
   ScrollView,
-  Share,
   Text,
   View,
 } from "react-native";
@@ -12,53 +15,309 @@ import { router, useLocalSearchParams, type Href } from "expo-router";
 import { ArrowLeft, Clock, Share2 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "@/components/ui/Avatar";
-import { fetchArticleById } from "@/lib/data/contentRepository";
+import { ShareVideoModal } from "@/components/video/ShareVideoModal";
+import { supabase } from "@/integrations/supabase/client";
 import { getAppUrl } from "@/lib/utils/appUrl";
 import { formatRelativeTime } from "@/lib/utils/postMetrics";
 
+type FullArticle = {
+  id: string;
+  title: string;
+  content: string;
+  cover_url: string | null;
+  tags: string[];
+  read_time_minutes: number;
+  published_at: string | null;
+  created_at: string;
+  author: {
+    username: string;
+    display_name: string;
+    avatar_url: string | null;
+  };
+};
+
 /**
- * Phase 5 — Distraction-free read-only article viewer.
+ * Lightweight rich block renderer inspired by old ArticleReadView:
+ * supports headings (#/##/###), code blocks (```), blockquotes (>),
+ * bullet lists (- / *), dividers (---), and clean body paragraphs.
+ */
+function renderArticleBlocks(rawBody: string) {
+  const clean = rawBody.replace(/<[^>]+>/g, "");
+  const lines = clean.split("\n");
+  const blocks: React.ReactNode[] = [];
+  let inCode = false;
+  let codeBuf: string[] = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+
+    if (line.trim().startsWith("```")) {
+      if (!inCode) {
+        inCode = true;
+        codeBuf = [];
+      } else {
+        inCode = false;
+        blocks.push(
+          <View
+            key={`code-${i}`}
+            style={{
+              borderRadius: 14,
+              borderWidth: 1.2,
+              borderColor: "#2e2c2a",
+              backgroundColor: "#131315",
+              padding: 14,
+            }}
+          >
+            <Text
+              style={{
+                fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+                fontSize: 13,
+                color: "#f5f0e6",
+                lineHeight: 20,
+              }}
+            >
+              {codeBuf.join("\n")}
+            </Text>
+          </View>
+        );
+        codeBuf = [];
+      }
+      continue;
+    }
+
+    if (inCode) {
+      codeBuf.push(line);
+      continue;
+    }
+
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    if (/^---+$/.test(trimmed)) {
+      blocks.push(
+        <View
+          key={`hr-${i}`}
+          style={{
+            borderBottomWidth: 1,
+            borderStyle: "dashed",
+            borderBottomColor: "#2e2c2a",
+            marginVertical: 8,
+          }}
+        />
+      );
+    } else if (trimmed.startsWith("### ")) {
+      blocks.push(
+        <Text
+          key={`h3-${i}`}
+          style={{ fontSize: 18, fontWeight: "800", color: "#ffffff", marginTop: 8 }}
+        >
+          {trimmed.slice(4)}
+        </Text>
+      );
+    } else if (trimmed.startsWith("## ")) {
+      blocks.push(
+        <Text
+          key={`h2-${i}`}
+          style={{ fontSize: 21, fontWeight: "900", color: "#ffffff", marginTop: 12 }}
+        >
+          {trimmed.slice(3)}
+        </Text>
+      );
+    } else if (trimmed.startsWith("# ")) {
+      blocks.push(
+        <Text
+          key={`h1-${i}`}
+          style={{ fontSize: 24, fontWeight: "900", color: "#ffffff", marginTop: 12 }}
+        >
+          {trimmed.slice(2)}
+        </Text>
+      );
+    } else if (trimmed.startsWith("> ")) {
+      blocks.push(
+        <View
+          key={`q-${i}`}
+          style={{
+            borderLeftWidth: 3,
+            borderLeftColor: "#fa8231",
+            paddingLeft: 14,
+            paddingVertical: 4,
+          }}
+        >
+          <Text
+            style={{
+              fontSize: 15,
+              fontStyle: "italic",
+              color: "#d6d0c6",
+              lineHeight: 24,
+            }}
+          >
+            {trimmed.slice(2)}
+          </Text>
+        </View>
+      );
+    } else if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+      blocks.push(
+        <View
+          key={`li-${i}`}
+          style={{ flexDirection: "row", gap: 8, paddingLeft: 6 }}
+        >
+          <Text style={{ color: "#fa8231", fontWeight: "900", fontSize: 16 }}>•</Text>
+          <Text style={{ flex: 1, fontSize: 15.5, color: "#e8dec8", lineHeight: 25 }}>
+            {trimmed.slice(2)}
+          </Text>
+        </View>
+      );
+    } else {
+      blocks.push(
+        <Text
+          key={`p-${i}`}
+          style={{ fontSize: 15.5, color: "#e8dec8", lineHeight: 26 }}
+        >
+          {trimmed.replace(/\*\*(.+?)\*\*/g, "$1").replace(/\*(.+?)\*/g, "$1")}
+        </Text>
+      );
+    }
+  }
+
+  return blocks;
+}
+
+/**
+ * Distraction-free OLED black Blog Article Reader with:
+ * - Reading Progress Bar along the top (inspired by old ReadingProgressBar.tsx)
+ * - Cover image, rich markdown-lite blocks, author link, and Share modal
  */
 export default function BlogArticleScreen() {
   const { articleId } = useLocalSearchParams<{ articleId: string }>();
+  const [progress, setProgress] = useState(0);
+  const [shareOpen, setShareOpen] = useState(false);
 
   const { data: article, isLoading } = useQuery({
-    queryKey: ["blog-article", articleId],
-    queryFn: () => fetchArticleById(articleId || ""),
+    queryKey: ["blog-article-v2", articleId],
+    queryFn: async (): Promise<FullArticle | null> => {
+      if (!supabase || !articleId) return null;
+      const { data: row, error } = await supabase
+        .from("articles")
+        .select(
+          "id, user_id, title, content, cover_url, cover_image_url, tags, read_time_minutes, published_at, created_at"
+        )
+        .eq("id", articleId)
+        .maybeSingle();
+      if (error || !row) return null;
+
+      let author = {
+        username: "member",
+        display_name: "Member",
+        avatar_url: null as string | null,
+      };
+      if (row.user_id) {
+        const { data: prof } = await supabase
+          .from("public_profiles")
+          .select("username, display_name, avatar_url")
+          .eq("id", row.user_id)
+          .maybeSingle();
+        if (prof) {
+          author = {
+            username: prof.username ?? "member",
+            display_name: prof.display_name ?? prof.username ?? "Member",
+            avatar_url: prof.avatar_url ?? null,
+          };
+        }
+      }
+
+      return {
+        id: row.id,
+        title: row.title ?? "Untitled article",
+        content: row.content ?? "",
+        cover_url: (row as any).cover_url || (row as any).cover_image_url || null,
+        tags: Array.isArray(row.tags) ? row.tags : [],
+        read_time_minutes: row.read_time_minutes ?? 1,
+        published_at: row.published_at ?? null,
+        created_at: row.created_at,
+        author,
+      };
+    },
     enabled: Boolean(articleId),
   });
 
-  const handleShare = async () => {
-    if (!article) return;
-    await Share.share({
-      message: `${article.title}\n${getAppUrl()}/blog/${article.id}`,
-    }).catch(() => {});
+  useEffect(() => {
+    if (Platform.OS === "web" && typeof document !== "undefined" && article?.title) {
+      document.title = `${article.title} — Postrama Blog`;
+    }
+  }, [article?.title]);
+
+  const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    const maxScroll = Math.max(1, contentSize.height - layoutMeasurement.height);
+    const pct = Math.max(0, Math.min(1, contentOffset.y / maxScroll));
+    setProgress(pct);
   };
 
   return (
     <SafeAreaView
       edges={["top", "left", "right"]}
-      className="flex-1 bg-background dark:bg-background-dark"
+      className="flex-1"
+      style={{ backgroundColor: "#000000" }}
     >
-      <View className="flex-row items-center justify-between border-b border-border dark:border-border-dark px-4 py-3">
+      {/* Reading Progress Bar */}
+      <View style={{ height: 3, width: "100%", backgroundColor: "#131315" }}>
+        <View
+          style={{
+            height: 3,
+            width: `${Math.round(progress * 100)}%`,
+            backgroundColor: "#fa8231",
+          }}
+        />
+      </View>
+
+      {/* Top Bar */}
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          paddingHorizontal: 14,
+          paddingVertical: 10,
+          borderBottomWidth: 1,
+          borderBottomColor: "#1f1f22",
+        }}
+      >
         <Pressable
           onPress={() =>
             router.canGoBack() ? router.back() : router.replace("/blog" as Href)
           }
-          className="h-9 w-9 items-center justify-center rounded-full active:bg-muted dark:active:bg-muted-dark"
+          style={{
+            width: 36,
+            height: 36,
+            borderRadius: 18,
+            backgroundColor: "#131315",
+            borderWidth: 1.2,
+            borderColor: "#2e2c2a",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
         >
-          <ArrowLeft size={20} color="#fa8231" />
+          <ArrowLeft size={17} color="#f5f0e6" />
         </Pressable>
 
-        <Text className="text-sm font-semibold text-foreground dark:text-foreground-dark">
+        <Text style={{ fontSize: 13.5, fontWeight: "700", color: "#9e9890" }}>
           Article
         </Text>
 
         <Pressable
-          onPress={handleShare}
-          className="h-9 w-9 items-center justify-center rounded-full active:bg-muted dark:active:bg-muted-dark"
+          onPress={() => setShareOpen(true)}
+          style={{
+            width: 36,
+            height: 36,
+            borderRadius: 18,
+            backgroundColor: "#131315",
+            borderWidth: 1.2,
+            borderColor: "#2e2c2a",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
         >
-          <Share2 size={18} color="#fa8231" />
+          <Share2 size={16} color="#fa8231" />
         </Pressable>
       </View>
 
@@ -68,69 +327,119 @@ export default function BlogArticleScreen() {
         </View>
       ) : !article ? (
         <View className="flex-1 items-center justify-center px-6">
-          <Text className="text-base font-semibold text-foreground dark:text-foreground-dark">
+          <Text style={{ fontSize: 16, fontWeight: "800", color: "#f5f0e6" }}>
             Article not found
           </Text>
         </View>
       ) : (
-        <ScrollView className="flex-1" contentContainerClassName="p-5 gap-4">
-          <View className="flex-row flex-wrap gap-1.5">
-            {article.tags.map((t) => (
-              <View key={t} className="rounded-full bg-primary/15 px-2.5 py-0.5">
-                <Text className="text-[11px] font-semibold text-primary">
-                  {t}
+        <ScrollView
+          className="flex-1"
+          showsVerticalScrollIndicator={false}
+          onScroll={handleScroll}
+          scrollEventThrottle={16}
+          contentContainerStyle={{
+            alignItems: "center",
+            paddingBottom: 64,
+          }}
+        >
+          <View style={{ width: "100%", maxWidth: 720, paddingHorizontal: 18, paddingTop: 18, gap: 16 }}>
+            {article.cover_url ? (
+              <Image
+                source={{ uri: article.cover_url }}
+                style={{
+                  width: "100%",
+                  height: 240,
+                  borderRadius: 20,
+                  borderWidth: 1.2,
+                  borderColor: "#2e2c2a",
+                }}
+                resizeMode="cover"
+              />
+            ) : null}
+
+            {article.tags.length > 0 ? (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {article.tags.map((t) => (
+                  <View
+                    key={t}
+                    style={{
+                      borderRadius: 999,
+                      backgroundColor: "rgba(250,130,49,0.14)",
+                      paddingHorizontal: 11,
+                      paddingVertical: 4,
+                    }}
+                  >
+                    <Text style={{ fontSize: 11.5, fontWeight: "700", color: "#fa8231" }}>
+                      {t}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            <Text
+              style={{
+                fontSize: 28,
+                fontWeight: "900",
+                color: "#ffffff",
+                lineHeight: 35,
+                letterSpacing: -0.4,
+              }}
+            >
+              {article.title}
+            </Text>
+
+            <Pressable
+              onPress={() =>
+                router.push({
+                  pathname: "/blog/author/[username]",
+                  params: { username: article.author.username },
+                })
+              }
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 12,
+                borderTopWidth: 1,
+                borderBottomWidth: 1,
+                borderStyle: "dashed",
+                borderColor: "#2e2c2a",
+                paddingVertical: 12,
+              }}
+            >
+              <Avatar
+                size="sm"
+                src={article.author.avatar_url}
+                fallback={article.author.display_name}
+              />
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 14, fontWeight: "800", color: "#f5f0e6" }}>
+                  {article.author.display_name}
+                </Text>
+                <Text style={{ fontSize: 12, color: "#9e9890" }}>
+                  @{article.author.username} ·{" "}
+                  {formatRelativeTime(article.published_at || article.created_at)}
                 </Text>
               </View>
-            ))}
-          </View>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                <Clock size={13} color="#c8a34b" />
+                <Text style={{ fontSize: 12, fontWeight: "700", color: "#c8a34b" }}>
+                  {article.read_time_minutes} min read
+                </Text>
+              </View>
+            </Pressable>
 
-          <Text className="text-2xl font-bold leading-8 text-foreground dark:text-foreground-dark">
-            {article.title}
-          </Text>
-
-          <Pressable
-            onPress={() =>
-              router.push({
-                pathname: "/profile/[username]",
-                params: { username: article.author.username },
-              })
-            }
-            className="flex-row items-center gap-3 border-y border-border dark:border-border-dark py-3"
-          >
-            <Avatar
-              size="sm"
-              src={article.author.avatar_url}
-              fallback={article.author.display_name}
-            />
-            <View className="flex-1">
-              <Text className="text-sm font-semibold text-foreground dark:text-foreground-dark">
-                {article.author.display_name}
-              </Text>
-              <Text className="text-xs text-muted-foreground dark:text-muted-foreground-dark">
-                @{article.author.username} ·{" "}
-                {formatRelativeTime(article.published_at)}
-              </Text>
-            </View>
-            <View className="flex-row items-center gap-1">
-              <Clock size={12} color="#94a3b8" />
-              <Text className="text-xs text-muted-foreground dark:text-muted-foreground-dark">
-                {article.read_time_minutes} min
-              </Text>
-            </View>
-          </Pressable>
-
-          <View className="gap-4 pb-8">
-            {article.body.split("\n\n").map((para, idx) => (
-              <Text
-                key={idx}
-                className="text-[15px] leading-7 text-foreground dark:text-foreground-dark"
-              >
-                {para}
-              </Text>
-            ))}
+            <View style={{ gap: 14 }}>{renderArticleBlocks(article.content)}</View>
           </View>
         </ScrollView>
       )}
+
+      <ShareVideoModal
+        visible={shareOpen}
+        onClose={() => setShareOpen(false)}
+        title={article?.title || "Read on Postrama"}
+        url={`${getAppUrl()}/blog/${articleId}`}
+      />
     </SafeAreaView>
   );
 }
