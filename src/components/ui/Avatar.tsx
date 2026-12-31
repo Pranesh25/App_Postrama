@@ -6,8 +6,16 @@ interface AvatarProps {
   src?: string | null;
   fallback?: string | null;
   size?: "xs" | "sm" | "md" | "lg";
+  sizePx?: number;
   className?: string;
 }
+
+const SIZE_PX: Record<NonNullable<AvatarProps["size"]>, number> = {
+  xs: 24,
+  sm: 32,
+  md: 40,
+  lg: 48,
+};
 
 const SIZE_CLASSES: Record<NonNullable<AvatarProps["size"]>, string> = {
   xs: "h-6 w-6",
@@ -23,14 +31,16 @@ const TEXT_CLASSES: Record<NonNullable<AvatarProps["size"]>, string> = {
   lg: "text-base",
 };
 
-export function Avatar({ src, fallback, size = "md", className }: AvatarProps) {
+export function Avatar({ src, fallback, size = "md", sizePx, className }: AvatarProps) {
   const initial = (fallback?.trim()?.[0] || "P").toUpperCase();
+  const px = sizePx ?? SIZE_PX[size];
 
   if (src) {
     return (
       <Image
         source={{ uri: src }}
-        className={cn("rounded-full bg-muted dark:bg-muted-dark", SIZE_CLASSES[size], className)}
+        style={{ width: px, height: px, borderRadius: px / 2 }}
+        className={cn("rounded-full bg-muted dark:bg-muted-dark", className)}
         resizeMode="cover"
       />
     );
@@ -38,6 +48,7 @@ export function Avatar({ src, fallback, size = "md", className }: AvatarProps) {
 
   return (
     <View
+      style={{ width: px, height: px, borderRadius: px / 2 }}
       className={cn(
         "items-center justify-center rounded-full bg-primary/15 border border-primary/30",
         SIZE_CLASSES[size],

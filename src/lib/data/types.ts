@@ -9,6 +9,8 @@ export interface PublicProfile {
   created_at: string;
   is_verified?: boolean | null;
   bio?: string | null;
+  hero_video_url?: string | null;
+  hero_image_url?: string | null;
   location?: string | null;
   social_links?: SocialLinks | null;
   followers_count?: number;

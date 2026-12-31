@@ -473,7 +473,7 @@ export async function sbGetProfileByUsername(
   const client = requireClient();
   const { data, error } = await client
     .from("public_profiles")
-    .select("id, username, display_name, avatar_url, created_at, bio")
+    .select("id, username, display_name, avatar_url, created_at, bio, hero_video_url, hero_image_url")
     .eq("username", username.trim())
     .maybeSingle();
   if (error) throw error;
@@ -497,6 +497,8 @@ export async function sbGetProfileByUsername(
     avatar_url: data.avatar_url ?? null,
     created_at: data.created_at ?? new Date().toISOString(),
     bio: (data as { bio?: string | null }).bio ?? null,
+    hero_video_url: (data as { hero_video_url?: string | null }).hero_video_url ?? null,
+    hero_image_url: (data as { hero_image_url?: string | null }).hero_image_url ?? null,
     is_following: isFollowing,
   };
 }

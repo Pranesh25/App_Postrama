@@ -1839,6 +1839,8 @@ export type Database = {
           created_at: string
           deletion_scheduled_at: string | null
           display_name: string
+          hero_image_url: string | null
+          hero_video_url: string | null
           id: string
           is_suspended: boolean
           is_verified: boolean
@@ -1856,6 +1858,8 @@ export type Database = {
           created_at?: string
           deletion_scheduled_at?: string | null
           display_name: string
+          hero_image_url?: string | null
+          hero_video_url?: string | null
           id: string
           is_suspended?: boolean
           is_verified?: boolean
@@ -1872,6 +1876,8 @@ export type Database = {
           created_at?: string
           deletion_scheduled_at?: string | null
           display_name?: string
+          hero_image_url?: string | null
+          hero_video_url?: string | null
           id?: string
           is_suspended?: boolean
           is_verified?: boolean
@@ -1890,6 +1896,8 @@ export type Database = {
           bio: string | null
           created_at: string
           display_name: string
+          hero_image_url: string | null
+          hero_video_url: string | null
           id: string
           is_verified: boolean
           username: string
@@ -1900,6 +1908,8 @@ export type Database = {
           bio?: string | null
           created_at?: string
           display_name: string
+          hero_image_url?: string | null
+          hero_video_url?: string | null
           id: string
           is_verified?: boolean
           username: string
@@ -1909,6 +1919,8 @@ export type Database = {
           bio?: string | null
           created_at?: string
           display_name?: string
+          hero_image_url?: string | null
+          hero_video_url?: string | null
           id?: string
           is_verified?: boolean
           username?: string
