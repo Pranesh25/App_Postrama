@@ -14,10 +14,13 @@ import {
   LogIn,
   PenSquare,
   RefreshCw,
+  Trophy,
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { PostCard } from "@/components/feed/PostCard";
+import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
+import { supabase } from "@/integrations/supabase/client";
 import {
   fetchFollowingIds,
   listPilotPosts,
@@ -53,6 +56,23 @@ export default function FeedScreen() {
     queryKey: ["following-ids", currentUserId],
     queryFn: () => fetchFollowingIds(currentUserId || null),
     enabled: Boolean(currentUserId),
+  });
+
+  const { data: activeCompetition } = useQuery({
+    queryKey: ["feed-active-competition"],
+    queryFn: async () => {
+      if (!supabase) return null;
+      const { data } = await supabase
+        .from("competitions")
+        .select("id, title, hashtags, end_date")
+        .is("published_at", null)
+        .gte("end_date", new Date().toISOString())
+        .order("start_date", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      return data ?? null;
+    },
+    staleTime: 60_000,
   });
 
   const rawPosts = postsRes?.data ?? [];
@@ -214,6 +234,53 @@ export default function FeedScreen() {
               onRefresh={handleRefresh}
               tintColor="#fa8231"
             />
+          }
+          ListHeaderComponent={
+            <View>
+              {activeCompetition ? (
+                <Pressable
+                  onPress={() => router.push("/compete")}
+                  className="mx-4 mt-3 flex-row items-center gap-3 rounded-2xl border border-featured-border bg-featured-bg px-4 py-3 active:opacity-85"
+                >
+                  <View className="h-9 w-9 items-center justify-center rounded-full bg-primary/20">
+                    <Trophy size={16} color="#c8a34b" />
+                  </View>
+                  <View className="flex-1">
+                    <Text className="text-[11px] font-bold uppercase tracking-wider text-featured-fg">
+                      Live competition
+                    </Text>
+                    <Text
+                      className="text-sm font-bold text-foreground dark:text-foreground-dark"
+                      numberOfLines={1}
+                    >
+                      {activeCompetition.title}
+                    </Text>
+                  </View>
+                  <Text className="text-xs font-bold text-primary">Join →</Text>
+                </Pressable>
+              ) : null}
+
+              {isAuthenticated ? (
+                <Pressable
+                  onPress={() => router.push("/compose")}
+                  className="flex-row items-center gap-3 border-b border-border dark:border-border-dark px-4 py-3 active:opacity-80"
+                >
+                  <Avatar
+                    size="sm"
+                    src={user?.profile?.avatar_url}
+                    fallback={user?.profile?.display_name ?? "U"}
+                  />
+                  <Text className="flex-1 text-sm text-muted-foreground dark:text-muted-foreground-dark">
+                    What's on your mind?
+                  </Text>
+                  <View className="rounded-full bg-primary/15 px-3 py-1">
+                    <Text className="text-xs font-semibold text-primary">
+                      Post
+                    </Text>
+                  </View>
+                </Pressable>
+              ) : null}
+            </View>
           }
           ListEmptyComponent={
             <View className="items-center px-6 py-16 gap-2">

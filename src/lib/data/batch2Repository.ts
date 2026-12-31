@@ -15,14 +15,6 @@ const UNKNOWN_PROFILE: PublicProfile = {
   created_at: new Date(0).toISOString(),
 };
 
-// Loose typed handle for tables added in migration `batch2_support_tables`
-// until `src/integrations/supabase/types.ts` is regenerated.
-function looseDb() {
-  return requireClient() as unknown as {
-    from: (table: string) => any;
-  };
-}
-
 export const BLOG_CATEGORIES = [
   "Tech",
   "Design",
@@ -44,7 +36,7 @@ export async function createOrPublishArticle(input: {
   tags: string[];
   status: "draft" | "published";
 }): Promise<{ id: string }> {
-  const client = looseDb();
+  const client = requireClient();
   const title = input.title.trim();
   const content = input.content.trim();
   if (!title || !content) {
@@ -84,7 +76,7 @@ export async function fetchBlogAuthorWithArticles(username: string): Promise<{
   author: PublicProfile | null;
   articles: AuthorArticleSummary[];
 }> {
-  const client = looseDb();
+  const client = requireClient();
   const { data: profile, error: pErr } = await client
     .from("public_profiles")
     .select("id, username, display_name, avatar_url, bio, created_at")
@@ -131,7 +123,7 @@ export interface ArchiveArticleRow {
 export async function listBlogArchive(
   category?: string | null
 ): Promise<ArchiveArticleRow[]> {
-  const client = looseDb();
+  const client = requireClient();
   let query = client
     .from("articles")
     .select(
@@ -184,7 +176,7 @@ export async function fetchItchDetail(itchId: string): Promise<{
   itch: ItchDetailItem | null;
   fixes: ItchFixItem[];
 }> {
-  const client = looseDb();
+  const client = requireClient();
   const { data: itch, error: iErr } = await client
     .from("itches")
     .select(
@@ -243,7 +235,7 @@ export async function addItchFix(input: {
   userId: string;
   content: string;
 }): Promise<void> {
-  const client = looseDb();
+  const client = requireClient();
   const { error } = await client.from("itch_fixes").insert({
     itch_id: input.itchId,
     user_id: input.userId,
@@ -256,7 +248,7 @@ export async function toggleAcceptItchFix(
   fixId: string,
   accepted: boolean
 ): Promise<void> {
-  const client = looseDb();
+  const client = requireClient();
   const { error } = await client
     .from("itch_fixes")
     .update({ is_accepted: accepted })
@@ -273,7 +265,7 @@ export interface PlatformMessageItem {
 }
 
 export async function listPlatformMessages(): Promise<PlatformMessageItem[]> {
-  const client = looseDb();
+  const client = requireClient();
   const { data, error } = await client
     .from("platform_messages")
     .select("id, title, content, link, created_at")
@@ -284,7 +276,7 @@ export async function listPlatformMessages(): Promise<PlatformMessageItem[]> {
 
 export async function checkIsAdmin(userId: string | null): Promise<boolean> {
   if (!userId) return false;
-  const client = looseDb();
+  const client = requireClient();
   const { data } = await client
     .from("user_roles")
     .select("role")
@@ -307,7 +299,7 @@ export interface PlatformAnnouncementItem {
 export async function listPlatformAnnouncements(): Promise<
   PlatformAnnouncementItem[]
 > {
-  const client = looseDb();
+  const client = requireClient();
   const { data, error } = await client
     .from("posts")
     .select("id, user_id, content, media_urls, created_at, likes (id, user_id), comments (id)")
@@ -329,7 +321,7 @@ export async function createPlatformAnnouncement(
   userId: string,
   content: string
 ): Promise<void> {
-  const client = looseDb();
+  const client = requireClient();
   const { error } = await client.from("posts").insert({
     user_id: userId,
     content: content.trim(),

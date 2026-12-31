@@ -77,6 +77,10 @@ export default function AuthScreen() {
   const [showConfirm, setShowConfirm] = useState(false);
   const [focusedField, setFocusedField] = useState<string | null>("email");
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formNotice, setFormNotice] = useState<{
+    kind: "error" | "info";
+    text: string;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
 
@@ -127,9 +131,18 @@ export default function AuthScreen() {
   );
   const strengthMeta = getStrengthLabel(strength);
 
+  const showNotice = (kind: "error" | "info", title: string, message?: string) => {
+    const text = message ? `${title}: ${message}` : title;
+    setFormNotice({ kind, text });
+    if (Platform.OS !== "web") {
+      Alert.alert(title, message);
+    }
+  };
+
   const switchMode = (nextSignUp: boolean) => {
     setIsSignUp(nextSignUp);
     setErrors({});
+    setFormNotice(null);
     setPassword("");
     setConfirmPassword("");
     setShowPassword(false);
@@ -139,6 +152,7 @@ export default function AuthScreen() {
 
   const handleSubmit = async () => {
     setErrors({});
+    setFormNotice(null);
 
     if (isSignUp) {
       const parsed = signUpSchema.safeParse({
@@ -168,18 +182,18 @@ export default function AuthScreen() {
         });
 
         if (res.alreadyExists) {
-          Alert.alert("Account already exists", res.message);
           switchMode(false);
           setEmail(parsed.data.email);
+          showNotice("info", "Account already exists", res.message);
           return;
         }
         if (!res.ok) {
-          Alert.alert("Sign up failed", res.message || "Could not create account");
+          showNotice("error", "Sign up failed", res.message || "Could not create account");
           return;
         }
         if (res.needsEmailVerification) {
-          Alert.alert("Check your email", res.message);
           switchMode(false);
+          showNotice("info", "Check your email", res.message);
           return;
         }
         router.replace(safeNext as "/");
@@ -229,7 +243,7 @@ export default function AuthScreen() {
       }
 
       if (!res.ok) {
-        Alert.alert("Sign in failed", res.message || "Invalid credentials");
+        showNotice("error", "Sign in failed", res.message || "Invalid credentials");
         return;
       }
 
@@ -242,17 +256,17 @@ export default function AuthScreen() {
   const handleForgotSubmit = async () => {
     const trimmed = forgotEmail.trim();
     if (!trimmed || !/^\S+@\S+\.\S+$/.test(trimmed)) {
-      Alert.alert("Enter a valid email");
+      showNotice("error", "Enter a valid email");
       return;
     }
     setForgotLoading(true);
     try {
       const res = await requestReset(trimmed);
       if (!res.ok) {
-        Alert.alert("Could not send reset link", res.message);
+        showNotice("error", "Could not send reset link", res.message);
         return;
       }
-      Alert.alert("Reset link sent", res.message);
+      showNotice("info", "Reset link sent", res.message);
       setForgotOpen(false);
       setForgotEmail("");
     } finally {
@@ -261,11 +275,13 @@ export default function AuthScreen() {
   };
 
   const handleGoogleSignIn = async () => {
+    setFormNotice(null);
     setGoogleLoading(true);
     try {
       const res = await signInWithGoogle(safeNext);
       if (!res.ok) {
-        Alert.alert(
+        showNotice(
+          "error",
           "Google sign in failed",
           res.message || "Could not start Google sign-in."
         );
@@ -632,6 +648,30 @@ export default function AuthScreen() {
                     </Pressable>
                   ) : null}
 
+                  {/* Inline status / error banner (visible on web & native) */}
+                  {formNotice ? (
+                    <View
+                      accessibilityRole="alert"
+                      style={[
+                        styles.noticeBanner,
+                        formNotice.kind === "error"
+                          ? styles.noticeError
+                          : styles.noticeInfo,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.noticeText,
+                          formNotice.kind === "error"
+                            ? styles.noticeErrorText
+                            : styles.noticeInfoText,
+                        ]}
+                      >
+                        {formNotice.text}
+                      </Text>
+                    </View>
+                  ) : null}
+
                   {/* Primary CTA with sparkle accent */}
                   <View style={styles.ctaWrap}>
                     <Pressable
@@ -990,6 +1030,31 @@ const styles = StyleSheet.create({
     marginLeft: 4,
     fontSize: 12,
     color: "#e8a87c",
+  },
+  noticeBanner: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  noticeError: {
+    borderColor: "rgba(239,68,68,0.45)",
+    backgroundColor: "rgba(239,68,68,0.12)",
+  },
+  noticeInfo: {
+    borderColor: "rgba(200,163,75,0.45)",
+    backgroundColor: "rgba(200,163,75,0.12)",
+  },
+  noticeText: {
+    fontSize: 12.5,
+    lineHeight: 17,
+    fontWeight: "600",
+  },
+  noticeErrorText: {
+    color: "#fca5a5",
+  },
+  noticeInfoText: {
+    color: "#e8dec8",
   },
   strengthWrap: {
     marginTop: 8,

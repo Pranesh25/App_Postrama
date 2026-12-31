@@ -47,9 +47,9 @@ interface ResultRow {
   published_at: string;
 }
 
-function looseDb() {
+function requireClient() {
   if (!supabase) throw new Error("SUPABASE_NOT_CONFIGURED");
-  return supabase as unknown as { from: (t: string) => any };
+  return supabase;
 }
 
 function prizeLabel(minor: number): string {
@@ -67,7 +67,7 @@ export default function CompeteScreen() {
   const { data: competitions = [], isLoading, error } = useQuery({
     queryKey: ["competitions-list", tab],
     queryFn: async () => {
-      const db = looseDb();
+      const db = requireClient();
       let q = db
         .from("competitions")
         .select("*")
@@ -82,9 +82,14 @@ export default function CompeteScreen() {
   const { data: results = [] } = useQuery({
     queryKey: ["competition-results"],
     queryFn: async () => {
-      const db = looseDb();
+      const db = requireClient();
       const { data } = await db.from("competition_results").select("*");
-      return (data ?? []) as ResultRow[];
+      return (data ?? []).map((r) => ({
+        competition_id: r.competition_id,
+        summary: r.summary,
+        ranking: Array.isArray(r.ranking) ? (r.ranking as ResultRow["ranking"]) : [],
+        published_at: r.published_at,
+      }));
     },
     enabled: tab === "results",
   });
@@ -93,12 +98,12 @@ export default function CompeteScreen() {
     queryKey: ["competition-joined", user?.id],
     queryFn: async () => {
       if (!user?.id) return [] as string[];
-      const db = looseDb();
+      const db = requireClient();
       const { data } = await db
         .from("competition_participants")
         .select("competition_id")
         .eq("user_id", user.id);
-      return (data ?? []).map((r: any) => r.competition_id as string);
+      return (data ?? []).map((r) => r.competition_id);
     },
     enabled: Boolean(user?.id),
   });
@@ -112,7 +117,7 @@ export default function CompeteScreen() {
     }
     setJoinBusy(true);
     try {
-      const db = looseDb();
+      const db = requireClient();
       await db.from("competition_participants").insert({
         competition_id: joiningId,
         user_id: user.id,

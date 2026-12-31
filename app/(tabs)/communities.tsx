@@ -17,6 +17,7 @@ import {
   Plus,
   Search as SearchIcon,
   Sparkles,
+  Trophy,
   Users,
   X,
 } from "lucide-react-native";
@@ -180,28 +181,65 @@ export default function CommunitiesScreen() {
       </View>
 
       <ScrollView className="flex-1" contentContainerClassName="p-4 gap-3">
-        {/* Official Postrama Announcements (matches old_web Communities.tsx) */}
-        <Pressable
-          onPress={() => router.push("/community/postrama")}
-          className="rounded-2xl border border-primary/40 bg-primary/10 p-4 flex-row items-center gap-3 active:opacity-85"
-        >
-          <Image
-            source={require("../../assets/postrama-logo.png")}
-            style={{ width: 44, height: 44, borderRadius: 22 }}
-            resizeMode="contain"
-          />
-          <View className="flex-1 gap-0.5">
-            <View className="flex-row items-center gap-1.5">
-              <Text className="text-sm font-bold text-foreground dark:text-foreground-dark">
-                Postrama Official
-              </Text>
-              <Sparkles size={13} color="#fa8231" />
-            </View>
-            <Text className="text-xs text-muted-foreground dark:text-muted-foreground-dark">
-              Official announcements & platform updates
+        {/* Official by Postrama (matches old_web CommunitiesSections.tsx) */}
+        <View className="gap-2.5 pb-1">
+          <View className="flex-row items-center gap-2">
+            <Sparkles size={15} color="#fa8231" />
+            <Text className="text-sm font-bold text-foreground dark:text-foreground-dark">
+              Official by Postrama
             </Text>
           </View>
-        </Pressable>
+
+          <Pressable
+            onPress={() => router.push("/compete")}
+            className="rounded-2xl border border-featured-border bg-featured-bg p-4 flex-row items-center gap-3 active:opacity-85"
+          >
+            <View className="h-11 w-11 items-center justify-center rounded-full bg-primary/20">
+              <Trophy size={20} color="#fa8231" />
+            </View>
+            <View className="flex-1 gap-0.5">
+              <View className="flex-row items-center gap-1.5">
+                <Text className="text-sm font-bold text-foreground dark:text-foreground-dark">
+                  Compete
+                </Text>
+                <View className="rounded-full bg-primary/15 px-2 py-0.5">
+                  <Text className="text-[10px] font-bold text-primary">
+                    Official
+                  </Text>
+                </View>
+              </View>
+              <Text className="text-xs text-muted-foreground dark:text-muted-foreground-dark">
+                Original posts & community competitions
+              </Text>
+            </View>
+          </Pressable>
+
+          <Pressable
+            onPress={() => router.push("/community/postrama")}
+            className="rounded-2xl border border-primary/40 bg-primary/10 p-4 flex-row items-center gap-3 active:opacity-85"
+          >
+            <Image
+              source={require("../../assets/postrama-logo.png")}
+              style={{ width: 44, height: 44, borderRadius: 22 }}
+              resizeMode="contain"
+            />
+            <View className="flex-1 gap-0.5">
+              <View className="flex-row items-center gap-1.5">
+                <Text className="text-sm font-bold text-foreground dark:text-foreground-dark">
+                  Postrama Official
+                </Text>
+                <View className="rounded-full bg-primary/15 px-2 py-0.5">
+                  <Text className="text-[10px] font-bold text-primary">
+                    Official
+                  </Text>
+                </View>
+              </View>
+              <Text className="text-xs text-muted-foreground dark:text-muted-foreground-dark">
+                Platform updates, new features & announcements
+              </Text>
+            </View>
+          </Pressable>
+        </View>
 
         {isLoading ? (
           <ActivityIndicator color="#fa8231" className="py-10" />

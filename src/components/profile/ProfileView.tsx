@@ -11,8 +11,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import {
   ArrowLeft,
+  Award,
   Calendar,
   ExternalLink,
+  Globe,
+  Lock,
   MapPin,
   Settings,
 } from "lucide-react-native";
@@ -21,6 +24,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { EarlyAdopterBadge, VerifiedTick } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { PostCard } from "@/components/feed/PostCard";
+import { supabase } from "@/integrations/supabase/client";
 import {
   fetchPostsByUserId,
   fetchProfileByUsername,
@@ -29,6 +33,9 @@ import {
 import { useAuth } from "@/providers/AuthProvider";
 import { isEarlyAdopter } from "@/lib/utils/postMetrics";
 import { PLATFORM_LABELS, type SocialPlatform } from "@/lib/utils/linkValidation";
+import { cn } from "@/lib/utils";
+
+type ProfileTab = "posts" | "replies" | "likes" | "groups";
 
 interface ProfileViewProps {
   username: string;
@@ -43,6 +50,7 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
   const { user, isAuthenticated } = useAuth();
   const currentUserId = user?.id ?? "";
   const [followLoading, setFollowLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState<ProfileTab>("posts");
 
   const { data: profileRes, isLoading: loadingProfile } = useQuery({
     queryKey: ["profile-detail", username, currentUserId],
@@ -61,6 +69,64 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
   });
 
   const posts = postsRes?.data ?? [];
+
+  const { data: badges = [] } = useQuery({
+    queryKey: ["profile-badges", profile?.id],
+    queryFn: async () => {
+      if (!supabase || !profile?.id) return [];
+      const { data } = await supabase
+        .from("user_badges")
+        .select("id, badge_type, awarded_at")
+        .eq("user_id", profile.id)
+        .order("awarded_at", { ascending: false });
+      return data ?? [];
+    },
+    enabled: Boolean(profile?.id),
+  });
+
+  const { data: replies = [], isLoading: loadingReplies } = useQuery({
+    queryKey: ["profile-replies", profile?.id],
+    queryFn: async () => {
+      if (!supabase || !profile?.id) return [];
+      const { data } = await supabase
+        .from("comments")
+        .select("id, content, created_at, post_id")
+        .eq("user_id", profile.id)
+        .order("created_at", { ascending: false })
+        .limit(40);
+      return data ?? [];
+    },
+    enabled: Boolean(profile?.id) && activeTab === "replies",
+  });
+
+  const { data: likedPosts = [], isLoading: loadingLikes } = useQuery({
+    queryKey: ["profile-likes", profile?.id],
+    queryFn: async () => {
+      if (!supabase || !profile?.id) return [];
+      const { data } = await supabase
+        .from("likes")
+        .select("id, created_at, post_id, posts(id, content, created_at)")
+        .eq("user_id", profile.id)
+        .order("created_at", { ascending: false })
+        .limit(40);
+      return data ?? [];
+    },
+    enabled: Boolean(profile?.id) && activeTab === "likes",
+  });
+
+  const { data: joinedGroups = [], isLoading: loadingGroups } = useQuery({
+    queryKey: ["profile-groups", profile?.id],
+    queryFn: async () => {
+      if (!supabase || !profile?.id) return [];
+      const { data } = await supabase
+        .from("community_members")
+        .select("id, community_id, communities(id, name, description, visibility, member_count)")
+        .eq("user_id", profile.id)
+        .order("joined_at", { ascending: false });
+      return data ?? [];
+    },
+    enabled: Boolean(profile?.id) && activeTab === "groups",
+  });
 
   const handleFollowToggle = async () => {
     if (!profile) return;
@@ -280,44 +346,224 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
               Followers
             </Text>
           </View>
+
+          {/* Earned Badges (matches old_web BadgesSection) */}
+          {badges.length > 0 ? (
+            <View className="mt-3 flex-row flex-wrap gap-1.5">
+              {badges.map((b) => (
+                <View
+                  key={b.id}
+                  className="flex-row items-center gap-1 rounded-full border border-featured-border bg-featured-bg px-2.5 py-1"
+                >
+                  <Award size={12} color="#c8a34b" />
+                  <Text className="text-[11px] font-semibold capitalize text-featured-fg">
+                    {b.badge_type.replace(/[_-]+/g, " ")}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
         </View>
 
-        {/* User Posts */}
-        {loadingPosts ? (
+        {/* Profile Tabs (matches old_web ProfileBody: Posts | Replies | Likes | Groups) */}
+        <View className="flex-row border-b border-border dark:border-border-dark bg-background dark:bg-background-dark">
+          {(
+            [
+              { id: "posts", label: "Posts" },
+              { id: "replies", label: "Replies" },
+              { id: "likes", label: "Likes" },
+              { id: "groups", label: "Groups" },
+            ] as { id: ProfileTab; label: string }[]
+          ).map((t) => {
+            const active = activeTab === t.id;
+            return (
+              <Pressable
+                key={t.id}
+                onPress={() => setActiveTab(t.id)}
+                className="flex-1 items-center py-3"
+              >
+                <Text
+                  className={cn(
+                    "text-xs",
+                    active
+                      ? "font-bold text-primary"
+                      : "font-medium text-muted-foreground dark:text-muted-foreground-dark"
+                  )}
+                >
+                  {t.label}
+                </Text>
+                <View
+                  className={cn(
+                    "mt-1.5 h-0.5 w-10 rounded-full",
+                    active ? "bg-primary" : "bg-transparent"
+                  )}
+                />
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {/* Tab Content */}
+        {activeTab === "posts" ? (
+          loadingPosts ? (
+            <ActivityIndicator color="#fa8231" className="py-10" />
+          ) : posts.length === 0 ? (
+            <View className="items-center px-6 py-12">
+              <Text className="text-sm text-muted-foreground dark:text-muted-foreground-dark">
+                No public posts yet.
+              </Text>
+            </View>
+          ) : (
+            posts.map((post) => (
+              <PostCard
+                key={post.id}
+                post={post}
+                currentUserId={currentUserId}
+                onCardPress={() =>
+                  router.push({
+                    pathname: "/post/[postId]",
+                    params: { postId: post.id },
+                  })
+                }
+                onTagOrMentionPress={(label) => {
+                  if (label.startsWith("#")) {
+                    router.push({
+                      pathname: "/hashtag/[tag]",
+                      params: { tag: label.slice(1) },
+                    });
+                  } else if (label.startsWith("@")) {
+                    router.push({
+                      pathname: "/profile/[username]",
+                      params: { username: label.slice(1) },
+                    });
+                  }
+                }}
+              />
+            ))
+          )
+        ) : activeTab === "replies" ? (
+          loadingReplies ? (
+            <ActivityIndicator color="#fa8231" className="py-10" />
+          ) : replies.length === 0 ? (
+            <View className="items-center px-6 py-12">
+              <Text className="text-sm text-muted-foreground dark:text-muted-foreground-dark">
+                No replies yet.
+              </Text>
+            </View>
+          ) : (
+            <View className="p-4 gap-2.5">
+              {replies.map((r) => (
+                <Pressable
+                  key={r.id}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/post/[postId]",
+                      params: { postId: r.post_id },
+                    })
+                  }
+                  className="rounded-xl border border-border dark:border-border-dark bg-card dark:bg-card-dark p-3.5 gap-1 active:opacity-80"
+                >
+                  <Text className="text-sm text-foreground dark:text-foreground-dark">
+                    {r.content}
+                  </Text>
+                  <Text className="text-[11px] text-muted-foreground dark:text-muted-foreground-dark">
+                    {new Date(r.created_at).toLocaleDateString()} · View thread →
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          )
+        ) : activeTab === "likes" ? (
+          loadingLikes ? (
+            <ActivityIndicator color="#fa8231" className="py-10" />
+          ) : likedPosts.length === 0 ? (
+            <View className="items-center px-6 py-12">
+              <Text className="text-sm text-muted-foreground dark:text-muted-foreground-dark">
+                No liked posts yet.
+              </Text>
+            </View>
+          ) : (
+            <View className="p-4 gap-2.5">
+              {likedPosts.map((row) => {
+                const post = Array.isArray(row.posts) ? row.posts[0] : row.posts;
+                if (!post) return null;
+                return (
+                  <Pressable
+                    key={row.id}
+                    onPress={() =>
+                      router.push({
+                        pathname: "/post/[postId]",
+                        params: { postId: post.id },
+                      })
+                    }
+                    className="rounded-xl border border-border dark:border-border-dark bg-card dark:bg-card-dark p-3.5 gap-1 active:opacity-80"
+                  >
+                    <Text
+                      className="text-sm text-foreground dark:text-foreground-dark"
+                      numberOfLines={3}
+                    >
+                      {post.content}
+                    </Text>
+                    <Text className="text-[11px] text-muted-foreground dark:text-muted-foreground-dark">
+                      {new Date(post.created_at).toLocaleDateString()} · Open post →
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )
+        ) : loadingGroups ? (
           <ActivityIndicator color="#fa8231" className="py-10" />
-        ) : posts.length === 0 ? (
+        ) : joinedGroups.length === 0 ? (
           <View className="items-center px-6 py-12">
             <Text className="text-sm text-muted-foreground dark:text-muted-foreground-dark">
-              No public posts yet.
+              Not in any communities yet.
             </Text>
           </View>
         ) : (
-          posts.map((post) => (
-            <PostCard
-              key={post.id}
-              post={post}
-              currentUserId={currentUserId}
-              onCardPress={() =>
-                router.push({
-                  pathname: "/post/[postId]",
-                  params: { postId: post.id },
-                })
-              }
-              onTagOrMentionPress={(label) => {
-                if (label.startsWith("#")) {
-                  router.push({
-                    pathname: "/hashtag/[tag]",
-                    params: { tag: label.slice(1) },
-                  });
-                } else if (label.startsWith("@")) {
-                  router.push({
-                    pathname: "/profile/[username]",
-                    params: { username: label.slice(1) },
-                  });
-                }
-              }}
-            />
-          ))
+          <View className="p-4 gap-2.5">
+            {joinedGroups.map((row) => {
+              const comm = Array.isArray(row.communities)
+                ? row.communities[0]
+                : row.communities;
+              if (!comm) return null;
+              const isPrivate = comm.visibility === "private";
+              return (
+                <Pressable
+                  key={row.id}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/community/[communityId]",
+                      params: { communityId: comm.id },
+                    })
+                  }
+                  className="rounded-xl border border-border dark:border-border-dark bg-card dark:bg-card-dark p-3.5 gap-1 active:opacity-80"
+                >
+                  <View className="flex-row items-center gap-1.5">
+                    {isPrivate ? (
+                      <Lock size={13} color="#c8a34b" />
+                    ) : (
+                      <Globe size={13} color="#fa8231" />
+                    )}
+                    <Text className="text-sm font-bold text-foreground dark:text-foreground-dark">
+                      {comm.name}
+                    </Text>
+                  </View>
+                  {comm.description ? (
+                    <Text
+                      className="text-xs text-muted-foreground dark:text-muted-foreground-dark"
+                      numberOfLines={2}
+                    >
+                      {comm.description}
+                    </Text>
+                  ) : null}
+                  <Text className="text-[11px] text-muted-foreground dark:text-muted-foreground-dark">
+                    {comm.member_count} members
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
         )}
       </ScrollView>
     </SafeAreaView>
