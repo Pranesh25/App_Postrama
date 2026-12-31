@@ -31,6 +31,7 @@ import {
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Circle, Path } from "react-native-svg";
+import { FeedCompeteTicket } from "@/components/compete/FeedCompeteTicket";
 import { PostCard } from "@/components/feed/PostCard";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
@@ -98,11 +99,12 @@ export default function FeedScreen() {
     queryKey: ["feed-active-competition"],
     queryFn: async () => {
       if (!supabase) return null;
-      const { data } = await supabase
+      const { data } = await (supabase as any)
         .from("competitions")
-        .select("id, title, hashtags, end_date")
+        .select("id, title, hashtags, prize_minor, start_date, end_date, starts_at, ends_at")
+        .eq("is_draft", false)
         .is("published_at", null)
-        .gte("end_date", new Date().toISOString())
+        .gte("end_date", new Date().toISOString().slice(0, 10))
         .order("start_date", { ascending: false })
         .limit(1)
         .maybeSingle();
@@ -319,6 +321,11 @@ export default function FeedScreen() {
         </ScrollView>
       </View>
 
+      {/* Doodled Competition Ticket Hero — right below Quick-Nav icons & above For You */}
+      {activeCompetition ? (
+        <FeedCompeteTicket competition={activeCompetition} />
+      ) : null}
+
       {/* Feed Tabs with hand-drawn wavy orange underline */}
       <View className="flex-row bg-background-dark px-2 pt-1 pb-2">
         {(
@@ -403,30 +410,6 @@ export default function FeedScreen() {
           }
           ListHeaderComponent={
             <View>
-              {activeCompetition ? (
-                <Pressable
-                  onPress={() => router.push("/compete")}
-                  className="mx-4 mt-3 flex-row items-center gap-3 rounded-2xl border border-featured-border bg-featured-bg px-4 py-3 active:opacity-85"
-                >
-                  <View className="h-9 w-9 items-center justify-center rounded-full bg-primary/20">
-                    <Trophy size={16} color="#c8a34b" />
-                  </View>
-                  <View className="flex-1">
-                    <Text className="text-[11px] font-bold uppercase tracking-wider text-featured-fg">
-                      Live competition
-                    </Text>
-                    <Text
-                      className="text-sm font-bold"
-                      style={{ color: "#f5f0e6" }}
-                      numberOfLines={1}
-                    >
-                      {activeCompetition.title}
-                    </Text>
-                  </View>
-                  <Text className="text-xs font-bold text-primary">Join →</Text>
-                </Pressable>
-              ) : null}
-
               {isAuthenticated ? (
                 <View
                   style={{
