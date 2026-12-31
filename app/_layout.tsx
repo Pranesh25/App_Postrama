@@ -27,6 +27,9 @@ const PUBLIC_SEGMENTS = new Set([
   "guidelines",
   "about",
   "contact",
+  "landing",
+  "down",
+  "compete",
 ]);
 
 const SPLASH_SESSION_KEY = "postrama_splash_shown_v1";
@@ -41,7 +44,10 @@ function shouldSkipSplashOnWeb(): boolean {
     path.startsWith("/privacy") ||
     path.startsWith("/guidelines") ||
     path.startsWith("/about") ||
-    path.startsWith("/contact")
+    path.startsWith("/contact") ||
+    path.startsWith("/landing") ||
+    path.startsWith("/down") ||
+    path.startsWith("/compete")
   ) {
     return true;
   }
@@ -123,6 +129,9 @@ function RootNavigator() {
         <Stack.Screen name="guidelines" />
         <Stack.Screen name="about" />
         <Stack.Screen name="contact" />
+        <Stack.Screen name="landing" />
+        <Stack.Screen name="down" />
+        <Stack.Screen name="compete" />
         <Stack.Screen
           name="compose"
           options={{

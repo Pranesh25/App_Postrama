@@ -114,6 +114,7 @@ export default function SearchScreen() {
                 { label: "The Itch", icon: Lightbulb, path: "/itch" },
                 { label: "Journal", icon: NotebookPen, path: "/journal" },
                 { label: "Ranks", icon: Trophy, path: "/leaderboards" },
+                { label: "Compete", icon: Trophy, path: "/compete" },
                 { label: "Badges", icon: Award, path: "/achievements" },
                 { label: "Live", icon: Radio, path: "/live" },
               ] as const

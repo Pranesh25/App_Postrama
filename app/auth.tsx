@@ -711,6 +711,7 @@ export default function AuthScreen() {
               <View style={styles.legalLinksRow}>
                 {(
                   [
+                    { label: "Landing", path: "/landing" },
                     { label: "Terms", path: "/terms" },
                     { label: "Privacy", path: "/privacy" },
                     { label: "Guidelines", path: "/guidelines" },
