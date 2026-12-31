@@ -9,7 +9,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { SplashScreen } from "@/components/SplashScreen";
 import { AuthProvider, useAuth } from "@/providers/AuthProvider";
 
-export const __BUILD_TAG = "20261231d";
+export const __BUILD_TAG = "20261231e";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -132,6 +132,7 @@ function RootNavigator() {
         <Stack.Screen name="blog/author/[username]" />
         <Stack.Screen name="blog/[articleId]" />
         <Stack.Screen name="clips" />
+        <Stack.Screen name="video" />
         <Stack.Screen name="itch" />
         <Stack.Screen name="itch/[itchId]" />
         <Stack.Screen name="journal" />
