@@ -157,8 +157,7 @@ export function AvatarCropModal({
           </View>
 
           <Text style={styles.hint}>
-            Drag to position & zoom — auto-compressed to 400×400 JPEG to keep
-            Postrama fast.
+            Drag to position &amp; zoom.
           </Text>
 
           <View
@@ -207,7 +206,7 @@ export function AvatarCropModal({
 
             {uploading ? (
               <View style={styles.uploadingOverlay}>
-                <DoodleLoader size={46} label="Compressing & saving..." />
+                <DoodleLoader size={46} label="Saving..." />
               </View>
             ) : null}
           </View>

@@ -9,3 +9,12 @@ body,
   color: #ffffff;
   color-scheme: dark;
 }
+
+input:focus,
+textarea:focus,
+input:focus-visible,
+textarea:focus-visible,
+[contenteditable="true"]:focus {
+  outline: none !important;
+  box-shadow: none !important;
+}

@@ -7,6 +7,7 @@ export const MAX_HERO_VIDEO_SECONDS = 5.5; // slight grace over 5s
 export const MAX_TRIMMABLE_VIDEO_SECONDS = 60.5; // up to 1 minute -> offer 5s trimmer
 export const MAX_AVATAR_BUCKET_BYTES = 3 * 1024 * 1024; // matches Postgres bucket limit (3 MB)
 export const MAX_POST_MEDIA_BYTES = 10 * 1024 * 1024; // matches Postgres `post-media` bucket limit (10 MB)
+export const MAX_RAW_PHOTO_INPUT_BYTES = 50 * 1024 * 1024; // raw photo input up to 50 MB (compressed silently before upload)
 const POST_IMAGE_MAX_WIDTH = 1280;
 
 function requireClient() {
@@ -24,7 +25,7 @@ export async function uploadOptimizedAvatar(
 ): Promise<string> {
   const client = requireClient();
   if (blob.size > MAX_AVATAR_BUCKET_BYTES) {
-    throw new Error("Compressed avatar still exceeds 3 MB. Try another image.");
+    throw new Error("Could not save that photo. Try a different image.");
   }
 
   const path = `${userId}/avatar.jpg`;
@@ -129,10 +130,7 @@ export async function uploadHeroVideo(
   }
 
   if (fileOrBlob.size > MAX_AVATAR_BUCKET_BYTES) {
-    const mb = (fileOrBlob.size / (1024 * 1024)).toFixed(1);
-    throw new Error(
-      `That video is ${mb} MB. Please keep 5s loops under 3 MB so your profile loads fast!`
-    );
+    throw new Error("This video is too large. Try selecting a shorter clip.");
   }
 
   const mime = fileOrBlob.type.toLowerCase().startsWith("video/webm")
@@ -221,7 +219,14 @@ export async function uploadPostMedia(
   if (source.kind === "image") {
     let blob: Blob;
     if (Platform.OS === "web" && typeof document !== "undefined") {
+      // Progressively optimize even giant (up to 50 MB) raw photos down to crisp lightweight JPEGs.
       blob = await compressImageToJpegBlob(source.uri, POST_IMAGE_MAX_WIDTH, 0.78);
+      if (blob.size > MAX_POST_MEDIA_BYTES) {
+        blob = await compressImageToJpegBlob(source.uri, 1024, 0.68);
+      }
+      if (blob.size > MAX_POST_MEDIA_BYTES) {
+        blob = await compressImageToJpegBlob(source.uri, 800, 0.56);
+      }
     } else if (source.file) {
       blob = source.file;
     } else {
@@ -230,7 +235,7 @@ export async function uploadPostMedia(
     }
 
     if (blob.size > MAX_POST_MEDIA_BYTES) {
-      throw new Error("Image is still larger than 10 MB after compression. Try a smaller photo.");
+      throw new Error("Could not process that photo. Try another image.");
     }
 
     const path = `${userId}/post-${Date.now()}.jpg`;
@@ -257,8 +262,7 @@ export async function uploadPostMedia(
   }
 
   if (videoBlob.size > MAX_POST_MEDIA_BYTES) {
-    const mb = (videoBlob.size / (1024 * 1024)).toFixed(1);
-    throw new Error(`That video is ${mb} MB. Max allowed for posts is 10 MB.`);
+    throw new Error("This video is too large. Try a shorter clip.");
   }
 
   const rawMime = (source.mimeType || videoBlob.type || "video/mp4").toLowerCase();

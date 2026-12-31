@@ -181,7 +181,7 @@ export function VideoTrimModal({
     }
 
     if (typeof MediaRecorder === "undefined") {
-      setErrorMsg("Your browser cannot trim videos. Please upload a 5-second MP4 under 3 MB.");
+      setErrorMsg("Your browser cannot trim videos. Please upload a 5-second video.");
       return;
     }
 
@@ -319,7 +319,7 @@ export function VideoTrimModal({
 
       if (finalBlob.size > MAX_OUTPUT_BYTES) {
         throw new Error(
-          `Trimmed clip was ${(finalBlob.size / (1024 * 1024)).toFixed(1)} MB (max 3 MB). Try a calmer scene or shorter video.`
+          "This clip is too large. Try selecting a different 5-second part."
         );
       }
 
@@ -370,8 +370,7 @@ export function VideoTrimModal({
           </View>
 
           <Text style={styles.hint}>
-            Slide the orange window to choose any 5-second moment. We&apos;ll
-            compress it under 3 MB automatically (muted loop).
+            Slide the orange window to choose any 5-second moment.
           </Text>
 
           {/* Live 5s looping preview */}

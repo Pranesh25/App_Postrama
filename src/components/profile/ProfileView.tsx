@@ -286,7 +286,7 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
       setCropSourceUri(null);
       setMediaNotice({
         kind: "ok",
-        text: `Saved optimized photo (${Math.max(1, Math.round(blob.size / 1024))} KB)!`,
+        text: "Profile photo updated.",
       });
     } catch (err) {
       setMediaNotice({
@@ -348,7 +348,7 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
             await queryClient.invalidateQueries({ queryKey: ["profile-detail"] });
             setMediaNotice({
               kind: "ok",
-              text: `Background video updated (${(file.size / 1024).toFixed(0)} KB)!`,
+              text: "Background video updated.",
             });
           } catch (err) {
             setMediaNotice({
@@ -415,7 +415,7 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
       setTrimTarget(null);
       setMediaNotice({
         kind: "ok",
-        text: `Saved 5s background loop (${Math.max(1, Math.round(trimmedBlob.size / 1024))} KB)!`,
+        text: "Background video updated.",
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not upload trimmed video.";
@@ -749,10 +749,7 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
                 zIndex: 10,
               }}
             >
-              <DoodleLoader
-                size={48}
-                label={bgUploading ? "Optimizing background..." : "Compressing photo..."}
-              />
+              <DoodleLoader size={48} label="Uploading..." />
             </View>
           ) : null}
 
@@ -1421,14 +1418,9 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
               }}
             >
               <Camera size={18} color="#fa8231" />
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 14, fontWeight: "700", color: "#f5f0e6" }}>
-                  Update profile photo
-                </Text>
-                <Text style={{ fontSize: 11.5, color: "#9e9890" }}>
-                  Crop &amp; compress to 400×400 JPEG
-                </Text>
-              </View>
+              <Text style={{ fontSize: 14, fontWeight: "700", color: "#f5f0e6" }}>
+                Update profile photo
+              </Text>
             </Pressable>
 
             <Pressable
@@ -1448,14 +1440,9 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
               }}
             >
               <Film size={18} color="#c8a34b" />
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 14, fontWeight: "700", color: "#f5f0e6" }}>
-                  Update background video
-                </Text>
-                <Text style={{ fontSize: 11.5, color: "#9e9890" }}>
-                  Up to 1 min · Trim any 5s loop (auto-compressed &lt; 3 MB)
-                </Text>
-              </View>
+              <Text style={{ fontSize: 14, fontWeight: "700", color: "#f5f0e6" }}>
+                Update background video
+              </Text>
             </Pressable>
 
             <Pressable

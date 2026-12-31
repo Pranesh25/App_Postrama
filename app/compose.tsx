@@ -28,7 +28,11 @@ import Svg, { Circle, Path } from "react-native-svg";
 import { GifPickerModal } from "@/components/media/GifPickerModal";
 import { Avatar } from "@/components/ui/Avatar";
 import { DoodleLoader } from "@/components/ui/DoodleLoader";
-import { MAX_POST_MEDIA_BYTES, uploadPostMedia } from "@/lib/data/mediaUpload";
+import {
+  MAX_POST_MEDIA_BYTES,
+  MAX_RAW_PHOTO_INPUT_BYTES,
+  uploadPostMedia,
+} from "@/lib/data/mediaUpload";
 import { createPost } from "@/lib/data/postRepository";
 import { useAuth } from "@/providers/AuthProvider";
 import { getTierLimits } from "@/lib/utils/tierLimits";
@@ -133,11 +137,17 @@ export default function ComposePostScreen() {
           const file = input.files?.[0];
           if (!file) return;
           const isVideo = file.type.startsWith("video/");
-          if (isVideo && file.size > MAX_POST_MEDIA_BYTES) {
-            const mb = (file.size / (1024 * 1024)).toFixed(1);
+          if (!isVideo && file.size > MAX_RAW_PHOTO_INPUT_BYTES) {
             setNotice({
               kind: "error",
-              text: `That video is ${mb} MB. Max allowed for posts is 10 MB.`,
+              text: "That photo is too large. Please pick a smaller image.",
+            });
+            return;
+          }
+          if (isVideo && file.size > MAX_POST_MEDIA_BYTES) {
+            setNotice({
+              kind: "error",
+              text: "That video is too large. Try a shorter clip.",
             });
             return;
           }
@@ -170,11 +180,17 @@ export default function ComposePostScreen() {
       if (!picked.canceled && picked.assets[0]) {
         const asset = picked.assets[0];
         const isVideo = asset.type === "video";
-        if (isVideo && asset.fileSize && asset.fileSize > MAX_POST_MEDIA_BYTES) {
-          const mb = (asset.fileSize / (1024 * 1024)).toFixed(1);
+        if (!isVideo && asset.fileSize && asset.fileSize > MAX_RAW_PHOTO_INPUT_BYTES) {
           setNotice({
             kind: "error",
-            text: `That video is ${mb} MB. Max allowed for posts is 10 MB.`,
+            text: "That photo is too large. Please pick a smaller image.",
+          });
+          return;
+        }
+        if (isVideo && asset.fileSize && asset.fileSize > MAX_POST_MEDIA_BYTES) {
+          setNotice({
+            kind: "error",
+            text: "That video is too large. Try a shorter clip.",
           });
           return;
         }
@@ -884,7 +900,7 @@ export default function ComposePostScreen() {
                   </ScrollView>
                 ) : null}
 
-                {/* Media Preview OR Compact Attach Slot right inside the card */}
+                {/* Media Preview (shown only once media is attached) */}
                 {media ? (
                   <View
                     style={{
@@ -921,11 +937,6 @@ export default function ComposePostScreen() {
                         <Text style={{ fontSize: 13, fontWeight: "700", color: "#f5f0e6" }}>
                           Video attached
                         </Text>
-                        {media.sizeBytes ? (
-                          <Text style={{ fontSize: 11, color: "#9e9890" }}>
-                            {(media.sizeBytes / (1024 * 1024)).toFixed(1)} MB
-                          </Text>
-                        ) : null}
                       </View>
                     ) : (
                       <Image
@@ -980,31 +991,7 @@ export default function ComposePostScreen() {
                       <X size={15} color="#ffffff" />
                     </Pressable>
                   </View>
-                ) : (
-                  <Pressable
-                    onPress={() => void handlePickMedia()}
-                    style={({ pressed }) => [
-                      {
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        borderRadius: 14,
-                        borderWidth: 1,
-                        borderStyle: "dashed",
-                        borderColor: "rgba(250,130,49,0.4)",
-                        backgroundColor: "rgba(250,130,49,0.06)",
-                        paddingHorizontal: 12,
-                        paddingVertical: 10,
-                      },
-                      pressed && { opacity: 0.8 },
-                    ]}
-                  >
-                    <Text style={{ fontSize: 12, color: "#b8b2a8" }}>
-                      Tap <Text style={{ fontWeight: "700", color: "#fa8231" }}>Media</Text> to attach a photo or video (max 10 MB)
-                    </Text>
-                    <Text style={{ fontSize: 12, color: "#fa8231" }}>✦</Text>
-                  </Pressable>
-                )}
+                ) : null}
 
                 {/* Poll Builder */}
                 {showPoll ? (
@@ -1186,10 +1173,7 @@ export default function ComposePostScreen() {
                       borderRadius: 24,
                     }}
                   >
-                    <DoodleLoader
-                      size={48}
-                      label={media && media.kind !== "gif" ? "Optimizing & posting..." : "Publishing..."}
-                    />
+                    <DoodleLoader size={48} label="Posting..." />
                   </View>
                 ) : null}
               </View>
