@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, Text, TextInput, View } from "react-native";
+import { Image, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import {
   AlignCenter,
   AlignLeft,
   AlignRight,
   Bold,
   Code,
+  Film,
   Highlighter,
   ImagePlus,
   Italic,
@@ -16,12 +17,15 @@ import {
   Palette,
   Quote,
   Redo2,
+  Search,
   Strikethrough,
   Underline,
   Undo2,
-  Youtube,
+  X,
 } from "lucide-react-native";
+import { supabase } from "@/integrations/supabase/client";
 import { uploadPostMedia } from "@/lib/data/mediaUpload";
+import { formatViewCount } from "@/lib/utils/postMetrics";
 
 const HIGHLIGHT_COLORS = [
   { value: "#fff3a0", label: "Yellow" },
@@ -120,7 +124,7 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { id: "code", label: "Code Block", hint: "Monospace code snippet", keywords: "code snippet pre block" },
   { id: "hr", label: "Divider", hint: "Dashed horizontal rule", keywords: "divider line hr separator" },
   { id: "img", label: "Image", hint: "Upload an image", keywords: "image photo picture upload" },
-  { id: "yt", label: "YouTube", hint: "Embed a YouTube video", keywords: "youtube video embed" },
+  { id: "video", label: "Postrama Video", hint: "Embed a video from Postrama", keywords: "video postrama embed clip watch" },
 ];
 
 type RichBlogEditorProps = {
@@ -274,12 +278,26 @@ const EDITOR_CSS = `
   padding: 0 3px;
   color: #111111;
 }
-.postrama-rich-editor iframe {
+.postrama-rich-editor figure.postrama-video-embed {
+  margin: 1rem 0;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1.2px solid #2e2c2a;
+  background: #0a0a0b;
+}
+.postrama-rich-editor figure.postrama-video-embed video {
   width: 100%;
-  aspect-ratio: 16 / 9;
-  border: none;
-  border-radius: 14px;
-  margin: 0.8rem 0;
+  max-height: 460px;
+  display: block;
+  background: #000000;
+}
+.postrama-rich-editor figure.postrama-video-embed figcaption {
+  padding: 8px 12px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #c8c2b8;
+  background: #131315;
+  border-top: 1px solid #262523;
 }
 .postrama-tb-btn {
   height: 32px;
@@ -318,11 +336,21 @@ export function ensureRichEditorStyles() {
   style.textContent = EDITOR_CSS;
 }
 
-function parseYouTubeId(url: string): string | null {
-  const m = url.match(
-    /(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/))([a-zA-Z0-9_-]{6,15})/
-  );
-  return m ? m[1] : null;
+type PickerVideo = {
+  id: string;
+  title: string;
+  media_url: string;
+  thumbnail_url: string | null;
+  view_count: number;
+  author_username: string;
+};
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 /**
@@ -354,6 +382,12 @@ export function RichBlogEditor({
   const [codeLang, setCodeLang] = useState("plaintext");
   const [codeTheme, setCodeTheme] = useState<CodeTheme>("midnight");
   const [codeCopied, setCodeCopied] = useState(false);
+
+  // Postrama Video Picker modal state (no external video links allowed)
+  const [videoPickerOpen, setVideoPickerOpen] = useState(false);
+  const [pickerVideos, setPickerVideos] = useState<PickerVideo[]>([]);
+  const [pickerSearch, setPickerSearch] = useState("");
+  const [loadingPickerVideos, setLoadingPickerVideos] = useState(false);
 
   // Slash command menu state
   const [slashOpen, setSlashOpen] = useState(false);
@@ -690,24 +724,82 @@ export function RichBlogEditor({
     });
   }, []);
 
-  const handleYouTube = useCallback(() => {
-    if (Platform.OS !== "web" || typeof window === "undefined") return;
+  const openVideoPicker = useCallback(async () => {
     saveSelection();
-    const url = window.prompt("Paste a YouTube video URL:");
-    if (!url) return;
-    const id = parseYouTubeId(url.trim());
-    if (!id) {
-      window.alert("Could not find a YouTube video ID in that URL.");
-      return;
+    setPickerSearch("");
+    setVideoPickerOpen(true);
+    if (!supabase) return;
+    setLoadingPickerVideos(true);
+    try {
+      const { data } = await supabase
+        .from("posts")
+        .select("id, user_id, title, content, media_urls, thumbnail_url, view_count")
+        .eq("media_type", "video")
+        .is("community_id", null)
+        .order("created_at", { ascending: false })
+        .limit(40);
+      const rows = data ?? [];
+      const userIds = Array.from(new Set(rows.map((r) => r.user_id).filter(Boolean)));
+      const profMap = new Map<string, string>();
+      if (userIds.length > 0) {
+        const { data: profs } = await supabase
+          .from("public_profiles")
+          .select("id, username")
+          .in("id", userIds);
+        (profs ?? []).forEach((p) => {
+          if (p.id && p.username) profMap.set(p.id, p.username);
+        });
+      }
+      const mapped: PickerVideo[] = [];
+      for (const r of rows) {
+        const urls = Array.isArray(r.media_urls) ? (r.media_urls as string[]) : [];
+        if (!urls[0]) continue;
+        mapped.push({
+          id: r.id,
+          title: r.title || r.content?.slice(0, 60) || "Untitled video",
+          media_url: urls[0],
+          thumbnail_url: r.thumbnail_url ?? null,
+          view_count: r.view_count ?? 0,
+          author_username: profMap.get(r.user_id) ?? "member",
+        });
+      }
+      setPickerVideos(mapped);
+    } finally {
+      setLoadingPickerVideos(false);
     }
-    restoreSelection();
-    document.execCommand(
-      "insertHTML",
-      false,
-      `<iframe src="https://www.youtube.com/embed/${id}" allowfullscreen></iframe><p><br></p>`
+  }, [saveSelection]);
+
+  const handleEmbedPostramaVideo = useCallback(
+    (vid: PickerVideo) => {
+      if (Platform.OS !== "web" || typeof document === "undefined") return;
+      setVideoPickerOpen(false);
+      restoreSelection();
+      const posterAttr = vid.thumbnail_url
+        ? ` poster="${escapeHtml(vid.thumbnail_url)}"`
+        : "";
+      const html = `<figure class="postrama-video-embed" data-postrama-video="${escapeHtml(
+        vid.id
+      )}" contenteditable="false"><video src="${escapeHtml(
+        vid.media_url
+      )}"${posterAttr} controls playsinline preload="metadata"></video><figcaption>${escapeHtml(
+        vid.title
+      )} · @${escapeHtml(vid.author_username)}</figcaption></figure><p><br></p>`;
+      document.execCommand("insertHTML", false, html);
+      emitChange();
+      syncActiveFormats();
+    },
+    [restoreSelection, emitChange, syncActiveFormats]
+  );
+
+  const filteredPickerVideos = useMemo(() => {
+    const q = pickerSearch.trim().toLowerCase();
+    if (!q) return pickerVideos;
+    return pickerVideos.filter(
+      (v) =>
+        v.title.toLowerCase().includes(q) ||
+        v.author_username.toLowerCase().includes(q)
     );
-    emitChange();
-  }, [saveSelection, restoreSelection, emitChange]);
+  }, [pickerVideos, pickerSearch]);
 
   const handleInsertImage = useCallback(() => {
     if (Platform.OS !== "web" || typeof document === "undefined") return;
@@ -826,9 +918,9 @@ export function RichBlogEditor({
       else if (cmdId === "code") handleCodeBlock();
       else if (cmdId === "hr") exec("insertHorizontalRule");
       else if (cmdId === "img") handleInsertImage();
-      else if (cmdId === "yt") handleYouTube();
+      else if (cmdId === "video") void openVideoPicker();
     },
-    [restoreSelection, applyHeading, exec, handleCodeBlock, handleInsertImage, handleYouTube]
+    [restoreSelection, applyHeading, exec, handleCodeBlock, handleInsertImage, openVideoPicker]
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -1028,7 +1120,7 @@ export function RichBlogEditor({
 
           {tbBtn("link", "Insert link", false, handleLink, React.createElement(Link2, { size: 15, color: "#fa8231" }))}
           {tbBtn("img", "Insert image", uploadingImg, handleInsertImage, React.createElement(ImagePlus, { size: 15, color: uploadingImg ? "#fa8231" : "#6ee7b7" }))}
-          {tbBtn("yt", "Embed YouTube", false, handleYouTube, React.createElement(Youtube, { size: 15, color: "#fca5a5" }))}
+          {tbBtn("video", "Embed Postrama video", videoPickerOpen, () => void openVideoPicker(), React.createElement(Film, { size: 15, color: videoPickerOpen ? "#fa8231" : "#c8a34b" }))}
         </View>
 
         {/* Highlight Color Swatches Row (onMouseDown preventDefault preserves selection!) */}
@@ -1337,6 +1429,150 @@ export function RichBlogEditor({
           </View>
         ) : null}
       </View>
+
+      {/* Postrama Video Picker Modal (only Postrama videos, no external URLs) */}
+      <Modal
+        visible={videoPickerOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setVideoPickerOpen(false)}
+      >
+        <Pressable
+          onPress={() => setVideoPickerOpen(false)}
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(0,0,0,0.76)",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 20,
+          }}
+        >
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            style={{
+              width: "100%",
+              maxWidth: 480,
+              maxHeight: "80%",
+              borderRadius: 22,
+              borderWidth: 1.4,
+              borderColor: "#c8a34b",
+              backgroundColor: "#131315",
+              padding: 16,
+              gap: 12,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Film size={17} color="#fa8231" />
+                <Text style={{ fontSize: 15.5, fontWeight: "900", color: "#f5f0e6" }}>
+                  Embed Postrama Video
+                </Text>
+              </View>
+              <Pressable onPress={() => setVideoPickerOpen(false)} hitSlop={8}>
+                <X size={17} color="#9e9890" />
+              </Pressable>
+            </View>
+
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                borderRadius: 12,
+                borderWidth: 1.2,
+                borderColor: "#2e2c2a",
+                backgroundColor: "#0a0a0b",
+                paddingHorizontal: 10,
+              }}
+            >
+              <Search size={14} color="#78736c" />
+              <TextInput
+                value={pickerSearch}
+                onChangeText={setPickerSearch}
+                placeholder="Search Postrama videos..."
+                placeholderTextColor="#6e6a64"
+                style={{
+                  flex: 1,
+                  paddingVertical: 8,
+                  fontSize: 13,
+                  color: "#f5f0e6",
+                }}
+              />
+            </View>
+
+            <ScrollView style={{ maxHeight: 340 }} contentContainerStyle={{ gap: 8 }}>
+              {loadingPickerVideos ? (
+                <Text style={{ textAlign: "center", color: "#9e9890", paddingVertical: 28 }}>
+                  Loading videos...
+                </Text>
+              ) : filteredPickerVideos.length === 0 ? (
+                <Text style={{ textAlign: "center", color: "#9e9890", paddingVertical: 28 }}>
+                  No Postrama videos found. Upload a video on the Videos page first.
+                </Text>
+              ) : (
+                filteredPickerVideos.map((vid) => (
+                  <Pressable
+                    key={vid.id}
+                    onPress={() => handleEmbedPostramaVideo(vid)}
+                    style={({ pressed }) => [
+                      {
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 10,
+                        borderRadius: 12,
+                        borderWidth: 1,
+                        borderColor: "#2e2c2a",
+                        backgroundColor: "#0a0a0b",
+                        padding: 8,
+                      },
+                      pressed && { borderColor: "#fa8231", opacity: 0.85 },
+                    ]}
+                  >
+                    <View
+                      style={{
+                        width: 82,
+                        height: 48,
+                        borderRadius: 8,
+                        overflow: "hidden",
+                        backgroundColor: "#1a1a1d",
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      {vid.thumbnail_url ? (
+                        <Image
+                          source={{ uri: vid.thumbnail_url }}
+                          style={{ width: "100%", height: "100%" }}
+                          resizeMode="cover"
+                        />
+                      ) : (
+                        <Film size={16} color="#9e9890" />
+                      )}
+                    </View>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={{ fontSize: 13, fontWeight: "800", color: "#f5f0e6" }}
+                      >
+                        {vid.title}
+                      </Text>
+                      <Text style={{ fontSize: 11, color: "#9e9890" }}>
+                        @{vid.author_username} · {formatViewCount(vid.view_count)} views
+                      </Text>
+                    </View>
+                  </Pressable>
+                ))
+              )}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
