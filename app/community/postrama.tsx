@@ -91,7 +91,8 @@ export default function PostramaCommunityScreen() {
         </Pressable>
         <Image
           source={require("../../assets/postrama-logo.png")}
-          className="h-9 w-9 rounded-full"
+          style={{ width: 36, height: 36, borderRadius: 18 }}
+          resizeMode="contain"
         />
         <View className="flex-1">
           <View className="flex-row items-center gap-2">
@@ -176,7 +177,8 @@ export default function PostramaCommunityScreen() {
                 <View className="flex-row items-center gap-2.5">
                   <Image
                     source={require("../../assets/postrama-logo.png")}
-                    className="h-9 w-9 rounded-full"
+                    style={{ width: 36, height: 36, borderRadius: 18 }}
+                    resizeMode="contain"
                   />
                   <View>
                     <View className="flex-row items-center gap-1.5">

@@ -56,7 +56,8 @@ export default function PostramaChatScreen() {
         </Pressable>
         <Image
           source={require("../../assets/postrama-logo.png")}
-          className="h-10 w-10 rounded-full"
+          style={{ width: 40, height: 40, borderRadius: 20 }}
+          resizeMode="contain"
         />
         <View className="flex-1">
           <View className="flex-row items-center gap-2">
@@ -96,7 +97,8 @@ export default function PostramaChatScreen() {
             <View key={msg.id} className="flex-row items-start gap-2.5 max-w-[90%]">
               <Image
                 source={require("../../assets/postrama-logo.png")}
-                className="h-8 w-8 rounded-full mt-1"
+                style={{ width: 32, height: 32, borderRadius: 16, marginTop: 4 }}
+                resizeMode="contain"
               />
               <View className="flex-1 gap-1">
                 <View className="rounded-2xl rounded-tl-sm border border-primary/25 bg-primary/10 px-4 py-3 gap-1.5">
