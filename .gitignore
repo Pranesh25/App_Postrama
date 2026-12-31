@@ -13,3 +13,8 @@ expo-env.d.ts
 *.mobileprovision
 *.orig.*
 .DS_Store
+secrets/
+secret/
+client_secret*.json
+firebase-*.json
+*.pem
