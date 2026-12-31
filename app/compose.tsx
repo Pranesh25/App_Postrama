@@ -920,7 +920,9 @@ export default function ComposePostScreen() {
                         playsInline: true,
                         style: {
                           width: "100%",
-                          maxHeight: 280,
+                          height: "auto",
+                          maxHeight: 420,
+                          objectFit: "contain",
                           display: "block",
                           backgroundColor: "#000000",
                         },
@@ -938,11 +940,24 @@ export default function ComposePostScreen() {
                           Video attached
                         </Text>
                       </View>
+                    ) : Platform.OS === "web" ? (
+                      React.createElement("img", {
+                        src: media.uri,
+                        alt: "Attached media",
+                        style: {
+                          width: "100%",
+                          height: "auto",
+                          maxHeight: 420,
+                          objectFit: "contain",
+                          display: "block",
+                          backgroundColor: "#000000",
+                        },
+                      })
                     ) : (
                       <Image
                         source={{ uri: media.uri }}
                         style={{ width: "100%", height: 240 }}
-                        resizeMode={media.kind === "gif" ? "contain" : "cover"}
+                        resizeMode="contain"
                       />
                     )}
 

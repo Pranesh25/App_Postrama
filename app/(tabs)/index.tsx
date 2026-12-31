@@ -386,6 +386,12 @@ export default function FeedScreen() {
         <FlatList
           data={visiblePosts}
           keyExtractor={(item) => item.id}
+          contentContainerStyle={{
+            width: "100%",
+            maxWidth: 620,
+            alignSelf: "center",
+            paddingBottom: 110,
+          }}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}

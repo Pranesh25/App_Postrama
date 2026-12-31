@@ -62,6 +62,7 @@ export function PostCard({
   const [isBannedComm, setIsBannedComm] = useState(false);
   const [showActions, setShowActions] = useState(false);
   const [liking, setLiking] = useState(false);
+  const [mediaAspect, setMediaAspect] = useState<number | null>(null);
 
   const likesCount = post.likes?.length ?? 0;
   const commentsCount = post.comments?.length ?? 0;
@@ -165,6 +166,26 @@ export function PostCard({
   const isVideo =
     !!mediaUrl &&
     (post.media_type === "video" || /\.(mp4|webm|ogg|mov)(\?|$)/i.test(mediaUrl));
+
+  useEffect(() => {
+    if (!mediaUrl || isVideo || Platform.OS === "web") {
+      setMediaAspect(null);
+      return;
+    }
+    let active = true;
+    Image.getSize(
+      mediaUrl,
+      (w, h) => {
+        if (active && w > 0 && h > 0) setMediaAspect(w / h);
+      },
+      () => {
+        if (active) setMediaAspect(null);
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [mediaUrl, isVideo]);
 
   return (
     <View className="border-b border-border dark:border-border-dark bg-background dark:bg-background-dark px-4 py-4">
@@ -283,11 +304,24 @@ export function PostCard({
               />
             ) : null}
 
-            {/* Media preview */}
+            {/* Media preview (fits natural aspect ratio — zero stretch or crop) */}
             {mediaUrl ? (
               isVideo ? (
                 Platform.OS === "web" ? (
-                  <View className="mt-3 w-full overflow-hidden rounded-2xl bg-black border border-border dark:border-border-dark">
+                  <View
+                    style={{
+                      marginTop: 12,
+                      width: "100%",
+                      maxHeight: 480,
+                      overflow: "hidden",
+                      borderRadius: 16,
+                      backgroundColor: "#000000",
+                      borderWidth: 1,
+                      borderColor: "#2e2c2a",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
                     {React.createElement("video", {
                       src: mediaUrl,
                       controls: true,
@@ -296,7 +330,9 @@ export function PostCard({
                       poster: post.thumbnail_url ?? undefined,
                       style: {
                         width: "100%",
-                        maxHeight: 420,
+                        height: "auto",
+                        maxHeight: 480,
+                        objectFit: "contain",
                         display: "block",
                         backgroundColor: "#000000",
                       },
@@ -324,12 +360,58 @@ export function PostCard({
                     </View>
                   </Pressable>
                 )
+              ) : Platform.OS === "web" ? (
+                <View
+                  style={{
+                    marginTop: 12,
+                    width: "100%",
+                    maxHeight: 480,
+                    overflow: "hidden",
+                    borderRadius: 16,
+                    backgroundColor: "#000000",
+                    borderWidth: 1,
+                    borderColor: "#2e2c2a",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  {React.createElement("img", {
+                    src: mediaUrl,
+                    alt: post.title || "Post media",
+                    loading: "lazy",
+                    style: {
+                      width: "100%",
+                      height: "auto",
+                      maxHeight: 480,
+                      objectFit: "contain",
+                      display: "block",
+                      backgroundColor: "#000000",
+                    },
+                  })}
+                </View>
               ) : (
-                <Image
-                  source={{ uri: mediaUrl }}
-                  className="mt-3 h-64 w-full rounded-2xl bg-black"
-                  resizeMode="cover"
-                />
+                <View
+                  style={{
+                    marginTop: 12,
+                    width: "100%",
+                    maxHeight: 480,
+                    overflow: "hidden",
+                    borderRadius: 16,
+                    backgroundColor: "#000000",
+                    borderWidth: 1,
+                    borderColor: "#2e2c2a",
+                  }}
+                >
+                  <Image
+                    source={{ uri: mediaUrl }}
+                    style={{
+                      width: "100%",
+                      aspectRatio: mediaAspect ?? 4 / 3,
+                      maxHeight: 480,
+                    }}
+                    resizeMode="contain"
+                  />
+                </View>
               )
             ) : null}
 
