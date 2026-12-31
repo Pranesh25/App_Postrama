@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -14,12 +14,17 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Flame,
   ImagePlus,
   Lock,
+  Mic,
   NotebookPen,
+  Square,
   Trash2,
+  Type,
   X,
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -36,14 +41,29 @@ const MAX_JOURNAL_VIDEO_BYTES = 30 * 1024 * 1024;
 
 type MoodId = "focused" | "calm" | "grateful" | "wired" | "tired" | "curious";
 
-const MOODS: Array<{ id: MoodId; label: string; color: string; glow: string }> = [
-  { id: "focused", label: "Focused", color: "#fa8231", glow: "rgba(250,130,49,0.5)" },
-  { id: "calm", label: "Calm", color: "#6ee7b7", glow: "rgba(110,231,183,0.45)" },
-  { id: "grateful", label: "Grateful", color: "#c8a34b", glow: "rgba(200,163,75,0.45)" },
-  { id: "wired", label: "Wired", color: "#f472b6", glow: "rgba(244,114,182,0.45)" },
-  { id: "curious", label: "Curious", color: "#60a5fa", glow: "rgba(96,165,250,0.45)" },
-  { id: "tired", label: "Tired", color: "#a1a1aa", glow: "rgba(161,161,170,0.35)" },
+const MOODS: Array<{ id: MoodId; label: string; color: string }> = [
+  { id: "focused", label: "Focused", color: "#fa8231" },
+  { id: "calm", label: "Calm", color: "#6ee7b7" },
+  { id: "grateful", label: "Grateful", color: "#c8a34b" },
+  { id: "wired", label: "Wired", color: "#f472b6" },
+  { id: "curious", label: "Curious", color: "#60a5fa" },
+  { id: "tired", label: "Tired", color: "#a1a1aa" },
 ];
+
+type StoredBlock =
+  | { id: string; type: "text"; text: string }
+  | { id: string; type: "media"; mediaKind: "image" | "video"; path: string }
+  | { id: string; type: "audio"; path: string; durationSec?: number };
+
+type DraftBlock =
+  | { id: string; type: "text"; text: string }
+  | { id: string; type: "media"; mediaKind: "image" | "video"; uri: string; file: File }
+  | { id: string; type: "audio"; uri: string; blob: Blob; durationSec: number; mimeType: string };
+
+type ResolvedBlock =
+  | { id: string; type: "text"; text: string }
+  | { id: string; type: "media"; mediaKind: "image" | "video"; path: string; url: string | null }
+  | { id: string; type: "audio"; path: string; url: string | null; durationSec?: number };
 
 type JournalRow = {
   id: string;
@@ -53,18 +73,27 @@ type JournalRow = {
   word_count: number;
   mood: MoodId | null;
   energy: number | null;
-  media_path: string | null;
-  media_type: "image" | "video" | null;
-  signed_media_url: string | null;
+  blocks: ResolvedBlock[];
+  allMediaPaths: string[];
   created_at: string;
 };
 
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
 function todayIso(): string {
   const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate()
+  ).padStart(2, "0")}`;
+}
+
+function formatSec(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, "0")}`;
 }
 
 async function compressImageWeb(file: File): Promise<Blob> {
@@ -95,10 +124,9 @@ async function compressImageWeb(file: File): Promise<Blob> {
 }
 
 /**
- * Concept 3 — Bento Mind: Futuristic Personal OS Journal
- * - Modular OLED Bento dashboard (Streak sparkline, Mood Orb, Total Reflections, Monthly Words)
- * - Inline 30-Second Check-In composer
- * - Private media uploads (photos & videos max 30 seconds) stored in owner-only `journal-media`
+ * Bento Mind Journal with Full Multi-Block Support:
+ * Mix unlimited Text, Photos, ≤30s Videos, and live Voice Recordings in ANY order!
+ * All media/audio files live privately in owner-only `journal-media`.
  */
 export default function JournalScreen() {
   const queryClient = useQueryClient();
@@ -108,16 +136,21 @@ export default function JournalScreen() {
   const isWide = width >= 620;
 
   const [title, setTitle] = useState("");
-  const [content, setContent] = useState("");
+  const [blocks, setBlocks] = useState<DraftBlock[]>([
+    { id: makeId("txt"), type: "text", text: "" },
+  ]);
   const [selectedMood, setSelectedMood] = useState<MoodId>("focused");
   const [energy, setEnergy] = useState(75);
-  const [pendingMedia, setPendingMedia] = useState<{
-    uri: string;
-    file: File;
-    type: "image" | "video";
-  } | null>(null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
+
+  // Voice Recorder state
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordStartRef = useRef<number>(0);
 
   useEffect(() => {
     if (Platform.OS === "web" && typeof document !== "undefined") {
@@ -133,11 +166,12 @@ export default function JournalScreen() {
 
   useEffect(() => {
     return () => {
-      if (Platform.OS === "web" && pendingMedia?.uri.startsWith("blob:")) {
-        URL.revokeObjectURL(pendingMedia.uri);
+      if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+      if (mediaRecorderRef.current?.state === "recording") {
+        mediaRecorderRef.current.stop();
       }
     };
-  }, [pendingMedia]);
+  }, []);
 
   const { data: entries = [], isLoading, error } = useQuery({
     queryKey: ["journal-bento", userId],
@@ -146,7 +180,7 @@ export default function JournalScreen() {
       const { data, error: err } = await supabase
         .from("journal_entries")
         .select(
-          "id, entry_date, title, content, word_count, mood, energy, media_url, media_type, created_at"
+          "id, entry_date, title, content, word_count, mood, energy, media_url, media_type, blocks, created_at"
         )
         .eq("user_id", userId)
         .order("created_at", { ascending: false })
@@ -154,11 +188,23 @@ export default function JournalScreen() {
       if (err) throw err;
       const rows = (data ?? []) as any[];
 
-      // Generate owner-only signed URLs for private journal media
-      const paths = rows
-        .map((r) => r.media_url as string | null)
-        .filter((p): p is string => Boolean(p && !p.startsWith("http")));
+      // Collect all private storage paths across both legacy media_url and new blocks[]
+      const pathSet = new Set<string>();
+      for (const r of rows) {
+        if (r.media_url && !String(r.media_url).startsWith("http")) {
+          pathSet.add(String(r.media_url));
+        }
+        if (Array.isArray(r.blocks)) {
+          for (const b of r.blocks as StoredBlock[]) {
+            if ((b.type === "media" || b.type === "audio") && b.path && !b.path.startsWith("http")) {
+              pathSet.add(b.path);
+            }
+          }
+        }
+      }
+
       const signedMap = new Map<string, string>();
+      const paths = Array.from(pathSet);
       if (paths.length > 0) {
         const { data: signed } = await supabase.storage
           .from("journal-media")
@@ -168,13 +214,40 @@ export default function JournalScreen() {
         });
       }
 
+      const resolvePath = (p: string) =>
+        p.startsWith("http") ? p : signedMap.get(p) ?? null;
+
       return rows.map((r) => {
-        const rawPath = (r.media_url as string | null) ?? null;
-        const resolvedUrl = rawPath
-          ? rawPath.startsWith("http")
-            ? rawPath
-            : signedMap.get(rawPath) ?? null
-          : null;
+        const rawBlocks: StoredBlock[] = Array.isArray(r.blocks) ? r.blocks : [];
+        const allMediaPaths: string[] = [];
+        let resolvedBlocks: ResolvedBlock[] = [];
+
+        if (rawBlocks.length > 0) {
+          resolvedBlocks = rawBlocks.map((b) => {
+            if (b.type === "text") return b;
+            if (b.path && !b.path.startsWith("http")) allMediaPaths.push(b.path);
+            if (b.type === "audio") {
+              return { ...b, url: resolvePath(b.path) };
+            }
+            return { ...b, url: resolvePath(b.path) };
+          });
+        } else {
+          // Back-compat for entries created before multi-block support
+          if (r.content) {
+            resolvedBlocks.push({ id: `${r.id}-txt`, type: "text", text: r.content });
+          }
+          if (r.media_url) {
+            if (!String(r.media_url).startsWith("http")) allMediaPaths.push(String(r.media_url));
+            resolvedBlocks.push({
+              id: `${r.id}-media`,
+              type: "media",
+              mediaKind: r.media_type === "video" ? "video" : "image",
+              path: String(r.media_url),
+              url: resolvePath(String(r.media_url)),
+            });
+          }
+        }
+
         return {
           id: r.id,
           entry_date: r.entry_date,
@@ -183,9 +256,8 @@ export default function JournalScreen() {
           word_count: r.word_count ?? 0,
           mood: (r.mood as MoodId | null) ?? null,
           energy: typeof r.energy === "number" ? r.energy : null,
-          media_path: rawPath,
-          media_type: (r.media_type as "image" | "video" | null) ?? null,
-          signed_media_url: resolvedUrl,
+          blocks: resolvedBlocks,
+          allMediaPaths,
           created_at: r.created_at,
         };
       });
@@ -208,7 +280,6 @@ export default function JournalScreen() {
     [entries]
   );
 
-  // Words written this calendar month
   const wordsThisMonth = useMemo(() => {
     const prefix = todayIso().slice(0, 7);
     return entries
@@ -216,7 +287,6 @@ export default function JournalScreen() {
       .reduce((acc, e) => acc + (e.word_count ?? 0), 0);
   }, [entries]);
 
-  // Last 7 days word counts for the Bento sparkline
   const sparkBars = useMemo(() => {
     const days: Array<{ iso: string; words: number }> = [];
     for (let i = 6; i >= 0; i -= 1) {
@@ -245,54 +315,162 @@ export default function JournalScreen() {
 
   const latestEnergy = entries[0]?.energy ?? energy;
 
-  const handlePickMedia = () => {
+  // Block helpers
+  const addTextBlock = () => {
+    setBlocks((prev) => [...prev, { id: makeId("txt"), type: "text", text: "" }]);
+  };
+
+  const updateTextBlock = (id: string, text: string) => {
+    setBlocks((prev) =>
+      prev.map((b) => (b.id === id && b.type === "text" ? { ...b, text } : b))
+    );
+  };
+
+  const removeBlock = (id: string) => {
+    setBlocks((prev) => {
+      const target = prev.find((b) => b.id === id);
+      if (target && (target.type === "media" || target.type === "audio") && target.uri.startsWith("blob:")) {
+        URL.revokeObjectURL(target.uri);
+      }
+      const next = prev.filter((b) => b.id !== id);
+      return next.length > 0 ? next : [{ id: makeId("txt"), type: "text", text: "" }];
+    });
+  };
+
+  const moveBlock = (idx: number, dir: -1 | 1) => {
+    setBlocks((prev) => {
+      const targetIdx = idx + dir;
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(targetIdx, 0, item);
+      return copy;
+    });
+  };
+
+  // Multi-select photo / ≤30s video picker
+  const handleAddMedia = () => {
     setNotice(null);
     if (Platform.OS !== "web" || typeof document === "undefined") {
-      setNotice({
-        text: "Media upload is currently supported on web.",
-        isError: true,
-      });
+      setNotice({ text: "Media upload is currently supported on web.", isError: true });
       return;
     }
     const input = document.createElement("input");
     input.type = "file";
+    input.multiple = true;
     input.accept = "image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime";
     input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      const isVideo = file.type.startsWith("video/");
+      const files = Array.from(input.files ?? []);
+      if (files.length === 0) return;
 
-      if (isVideo) {
-        if (file.size > MAX_JOURNAL_VIDEO_BYTES) {
-          setNotice({ text: "That video is too large. Try a shorter clip.", isError: true });
-          return;
-        }
-        try {
-          const dur = await readVideoDurationWeb(file);
-          if (dur > MAX_JOURNAL_VIDEO_SECONDS) {
-            setNotice({
-              text: `That video is ${Math.round(dur)}s long. Journal videos can be up to 30 seconds.`,
-              isError: true,
-            });
-            return;
+      const added: DraftBlock[] = [];
+      for (const file of files) {
+        const isVideo = file.type.startsWith("video/");
+        if (isVideo) {
+          if (file.size > MAX_JOURNAL_VIDEO_BYTES) {
+            setNotice({ text: `"${file.name}" is too large. Try a shorter clip.`, isError: true });
+            continue;
           }
-        } catch {
-          setNotice({ text: "Could not read video length.", isError: true });
-          return;
+          try {
+            const dur = await readVideoDurationWeb(file);
+            if (dur > MAX_JOURNAL_VIDEO_SECONDS) {
+              setNotice({
+                text: `"${file.name}" is ${Math.round(dur)}s long. Journal videos can be up to 30 seconds.`,
+                isError: true,
+              });
+              continue;
+            }
+          } catch {
+            setNotice({ text: `Could not read duration for "${file.name}".`, isError: true });
+            continue;
+          }
+        } else if (file.size > MAX_JOURNAL_IMAGE_BYTES) {
+          setNotice({ text: `"${file.name}" is too large.`, isError: true });
+          continue;
         }
-      } else if (file.size > MAX_JOURNAL_IMAGE_BYTES) {
-        setNotice({ text: "That image is too large. Please pick a smaller photo.", isError: true });
-        return;
+        added.push({
+          id: makeId("med"),
+          type: "media",
+          mediaKind: isVideo ? "video" : "image",
+          uri: URL.createObjectURL(file),
+          file,
+        });
       }
 
-      const uri = URL.createObjectURL(file);
-      setPendingMedia({
-        uri,
-        file,
-        type: isVideo ? "video" : "image",
-      });
+      if (added.length > 0) {
+        setBlocks((prev) => [...prev, ...added]);
+      }
     };
     input.click();
+  };
+
+  // Live Microphone Voice Recorder (supports multiple voice notes per entry!)
+  const handleToggleVoiceRecord = async () => {
+    setNotice(null);
+    if (Platform.OS !== "web" || typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setNotice({ text: "Voice recording is not supported in this browser.", isError: true });
+      return;
+    }
+
+    if (isRecording) {
+      if (recordTimerRef.current) {
+        clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
+      mediaRecorderRef.current?.stop();
+      setIsRecording(false);
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMime =
+        typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported("audio/webm")
+            ? "audio/webm"
+            : "audio/mp4";
+
+      const recorder = new MediaRecorder(stream, { mimeType: preferredMime });
+      recordChunksRef.current = [];
+      recordStartRef.current = Date.now();
+      setRecordSeconds(0);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recordChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const durationSec = Math.max(1, Math.round((Date.now() - recordStartRef.current) / 1000));
+        const baseMime = preferredMime.startsWith("audio/webm") ? "audio/webm" : "audio/mp4";
+        const blob = new Blob(recordChunksRef.current, { type: baseMime });
+        if (blob.size > 0) {
+          const uri = URL.createObjectURL(blob);
+          setBlocks((prev) => [
+            ...prev,
+            {
+              id: makeId("aud"),
+              type: "audio",
+              uri,
+              blob,
+              durationSec,
+              mimeType: baseMime,
+            },
+          ]);
+        }
+        setRecordSeconds(0);
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setIsRecording(true);
+      recordTimerRef.current = setInterval(() => {
+        setRecordSeconds(Math.floor((Date.now() - recordStartRef.current) / 1000));
+      }, 500);
+    } catch {
+      setNotice({ text: "Allow microphone access to record a voice note.", isError: true });
+    }
   };
 
   const handleSave = async () => {
@@ -300,61 +478,81 @@ export default function JournalScreen() {
       router.push({ pathname: "/auth", params: { next: "/journal" } });
       return;
     }
-    if (!content.trim() && !pendingMedia) {
-      setNotice({ text: "Write a thought or attach a photo/video first.", isError: true });
+
+    const meaningful = blocks.filter(
+      (b) => b.type !== "text" || b.text.trim().length > 0
+    );
+    if (meaningful.length === 0) {
+      setNotice({ text: "Add text, media, or a voice note first.", isError: true });
       return;
     }
 
     setSaving(true);
     setNotice(null);
     try {
-      let mediaPath: string | null = null;
-      let mediaType: "image" | "video" | null = null;
+      const storedBlocks: StoredBlock[] = [];
+      const textParts: string[] = [];
 
-      if (pendingMedia) {
-        const isVideo = pendingMedia.type === "video";
-        const uploadBlob = isVideo
-          ? pendingMedia.file
-          : await compressImageWeb(pendingMedia.file);
-        const ext = isVideo
-          ? pendingMedia.file.type.includes("webm")
-            ? "webm"
-            : "mp4"
-          : "jpg";
-        const path = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-        const contentType = isVideo
-          ? pendingMedia.file.type.startsWith("video/webm")
-            ? "video/webm"
-            : "video/mp4"
-          : "image/jpeg";
-
-        const { error: upErr } = await supabase.storage
-          .from("journal-media")
-          .upload(path, uploadBlob, { contentType, upsert: false });
-        if (upErr) throw upErr;
-        mediaPath = path;
-        mediaType = pendingMedia.type;
+      for (const b of meaningful) {
+        if (b.type === "text") {
+          const clean = b.text.trim();
+          storedBlocks.push({ id: b.id, type: "text", text: clean });
+          textParts.push(clean);
+        } else if (b.type === "media") {
+          const isVideo = b.mediaKind === "video";
+          const uploadBlob = isVideo ? b.file : await compressImageWeb(b.file);
+          const ext = isVideo ? (b.file.type.includes("webm") ? "webm" : "mp4") : "jpg";
+          const path = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+          const contentType = isVideo
+            ? b.file.type.startsWith("video/webm")
+              ? "video/webm"
+              : "video/mp4"
+            : "image/jpeg";
+          const { error: upErr } = await supabase.storage
+            .from("journal-media")
+            .upload(path, uploadBlob, { contentType, upsert: false });
+          if (upErr) throw upErr;
+          storedBlocks.push({ id: b.id, type: "media", mediaKind: b.mediaKind, path });
+        } else if (b.type === "audio") {
+          const ext = b.mimeType.includes("webm") ? "webm" : "m4a";
+          const path = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+          const { error: upErr } = await supabase.storage
+            .from("journal-media")
+            .upload(path, b.blob, { contentType: b.mimeType, upsert: false });
+          if (upErr) throw upErr;
+          storedBlocks.push({
+            id: b.id,
+            type: "audio",
+            path,
+            durationSec: b.durationSec,
+          });
+        }
       }
 
-      const cleanContent = content.trim();
-      const words = cleanContent ? cleanContent.split(/\s+/).filter(Boolean).length : 0;
+      const joinedText = textParts.join("\n\n");
+      const words = joinedText ? joinedText.split(/\s+/).filter(Boolean).length : 0;
+      const firstMedia = storedBlocks.find((b) => b.type === "media") as
+        | { type: "media"; mediaKind: "image" | "video"; path: string }
+        | undefined;
 
       const { error: insErr } = await (supabase.from("journal_entries") as any).insert({
         user_id: userId,
         entry_date: todayIso(),
-        title: title.trim() || `${MOODS.find((m) => m.id === selectedMood)?.label ?? "Daily"} Check-In`,
-        content: cleanContent,
+        title:
+          title.trim() ||
+          `${MOODS.find((m) => m.id === selectedMood)?.label ?? "Daily"} Check-In`,
+        content: joinedText,
         word_count: words,
         mood: selectedMood,
         energy,
-        media_url: mediaPath,
-        media_type: mediaType,
+        media_url: firstMedia?.path ?? null,
+        media_type: firstMedia?.mediaKind ?? null,
+        blocks: storedBlocks,
       });
       if (insErr) throw insErr;
 
       setTitle("");
-      setContent("");
-      setPendingMedia(null);
+      setBlocks([{ id: makeId("txt"), type: "text", text: "" }]);
       setNotice({ text: "Saved privately to your journal ✓", isError: false });
       await queryClient.invalidateQueries({ queryKey: ["journal-bento", userId] });
     } catch (err) {
@@ -370,8 +568,8 @@ export default function JournalScreen() {
   const handleDelete = async (entry: JournalRow) => {
     if (!supabase || !userId) return;
     const doDelete = async () => {
-      if (entry.media_path && !entry.media_path.startsWith("http")) {
-        await supabase!.storage.from("journal-media").remove([entry.media_path]);
+      if (entry.allMediaPaths.length > 0) {
+        await supabase!.storage.from("journal-media").remove(entry.allMediaPaths);
       }
       await supabase!.from("journal_entries").delete().eq("id", entry.id).eq("user_id", userId);
       await queryClient.invalidateQueries({ queryKey: ["journal-bento", userId] });
@@ -535,14 +733,7 @@ export default function JournalScreen() {
                   <Text style={{ fontSize: 30, fontWeight: "900", color: "#fa8231" }}>
                     {streak} {streak === 1 ? "day" : "days"}
                   </Text>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "flex-end",
-                      gap: 6,
-                      height: 44,
-                    }}
-                  >
+                  <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 6, height: 44 }}>
                     {sparkBars.map((b) => (
                       <View
                         key={b.iso}
@@ -596,14 +787,7 @@ export default function JournalScreen() {
                       <Text style={{ fontSize: 12, color: "#9e9890" }}>
                         Energy {latestEnergy}%
                       </Text>
-                      <View
-                        style={{
-                          height: 6,
-                          borderRadius: 3,
-                          backgroundColor: "#0a0a0b",
-                          overflow: "hidden",
-                        }}
-                      >
+                      <View style={{ height: 6, borderRadius: 3, backgroundColor: "#0a0a0b", overflow: "hidden" }}>
                         <View
                           style={{
                             width: `${latestEnergy}%`,
@@ -617,7 +801,7 @@ export default function JournalScreen() {
                   </View>
                 </View>
 
-                {/* Tile 3 (Wide): 30-Second Check-In Composer + Media Upload */}
+                {/* Tile 3 (Wide): Multi-Block Journal Composer (Text, Photos, ≤30s Videos, Voice Notes) */}
                 <View
                   style={{
                     width: "100%",
@@ -667,83 +851,188 @@ export default function JournalScreen() {
                     placeholder="Title (optional)"
                     placeholderTextColor="#6e6a64"
                     style={{
-                      fontSize: 15,
+                      fontSize: 16,
                       fontWeight: "800",
                       color: "#ffffff",
                       paddingVertical: 4,
                     }}
                   />
 
-                  <TextInput
-                    value={content}
-                    onChangeText={setContent}
-                    placeholder="Drop one honest thought before the day ends…"
-                    placeholderTextColor="#6e6a64"
-                    multiline
-                    textAlignVertical="top"
-                    style={{
-                      minHeight: 82,
-                      borderRadius: 14,
-                      borderWidth: 1.2,
-                      borderColor: "#262523",
-                      backgroundColor: "#0a0a0b",
-                      padding: 12,
-                      fontSize: 14.5,
-                      color: "#e8dec8",
-                      lineHeight: 21,
-                    }}
-                  />
-
-                  {/* Pending Media Preview */}
-                  {pendingMedia ? (
-                    <View
-                      style={{
-                        position: "relative",
-                        borderRadius: 14,
-                        overflow: "hidden",
-                        borderWidth: 1.2,
-                        borderColor: "#2e2c2a",
-                        backgroundColor: "#000000",
-                      }}
-                    >
-                      {pendingMedia.type === "video" && Platform.OS === "web" ? (
-                        React.createElement("video", {
-                          src: pendingMedia.uri,
-                          controls: true,
-                          playsInline: true,
-                          style: {
-                            width: "100%",
-                            maxHeight: 260,
-                            objectFit: "contain",
-                            display: "block",
-                            backgroundColor: "#000000",
-                          },
-                        })
-                      ) : (
-                        <Image
-                          source={{ uri: pendingMedia.uri }}
-                          style={{ width: "100%", height: 220 }}
-                          resizeMode="cover"
-                        />
-                      )}
-                      <Pressable
-                        onPress={() => setPendingMedia(null)}
+                  {/* Ordered Mixed Blocks Stack */}
+                  <View style={{ gap: 10 }}>
+                    {blocks.map((block, idx) => (
+                      <View
+                        key={block.id}
                         style={{
-                          position: "absolute",
-                          top: 8,
-                          right: 8,
-                          width: 28,
-                          height: 28,
                           borderRadius: 14,
-                          backgroundColor: "rgba(0,0,0,0.78)",
-                          alignItems: "center",
-                          justifyContent: "center",
+                          borderWidth: 1.2,
+                          borderColor: "#262523",
+                          backgroundColor: "#0a0a0b",
+                          padding: 10,
+                          gap: 8,
                         }}
                       >
-                        <X size={15} color="#ffffff" />
-                      </Pressable>
-                    </View>
-                  ) : null}
+                        {/* Block Header Controls (Reorder + Delete) */}
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                          }}
+                        >
+                          <Text style={{ fontSize: 10, fontWeight: "800", color: "#78736c", letterSpacing: 0.6 }}>
+                            {block.type === "text"
+                              ? "TEXT"
+                              : block.type === "audio"
+                                ? `VOICE NOTE · ${formatSec(block.durationSec)}`
+                                : block.mediaKind === "video"
+                                  ? "VIDEO"
+                                  : "PHOTO"}
+                          </Text>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                            {idx > 0 ? (
+                              <Pressable onPress={() => moveBlock(idx, -1)} hitSlop={6}>
+                                <ArrowUp size={13} color="#9e9890" />
+                              </Pressable>
+                            ) : null}
+                            {idx < blocks.length - 1 ? (
+                              <Pressable onPress={() => moveBlock(idx, 1)} hitSlop={6}>
+                                <ArrowDown size={13} color="#9e9890" />
+                              </Pressable>
+                            ) : null}
+                            <Pressable onPress={() => removeBlock(block.id)} hitSlop={6}>
+                              <X size={14} color="#9e9890" />
+                            </Pressable>
+                          </View>
+                        </View>
+
+                        {block.type === "text" ? (
+                          <TextInput
+                            value={block.text}
+                            onChangeText={(t) => updateTextBlock(block.id, t)}
+                            placeholder="Write your thought…"
+                            placeholderTextColor="#6e6a64"
+                            multiline
+                            textAlignVertical="top"
+                            style={{
+                              minHeight: 62,
+                              fontSize: 14.5,
+                              color: "#e8dec8",
+                              lineHeight: 21,
+                            }}
+                          />
+                        ) : block.type === "media" ? (
+                          <View style={{ borderRadius: 10, overflow: "hidden", backgroundColor: "#000000" }}>
+                            {block.mediaKind === "video" && Platform.OS === "web" ? (
+                              React.createElement("video", {
+                                src: block.uri,
+                                controls: true,
+                                playsInline: true,
+                                style: {
+                                  width: "100%",
+                                  maxHeight: 260,
+                                  objectFit: "contain",
+                                  display: "block",
+                                  backgroundColor: "#000000",
+                                },
+                              })
+                            ) : (
+                              <Image
+                                source={{ uri: block.uri }}
+                                style={{ width: "100%", height: 220 }}
+                                resizeMode="cover"
+                              />
+                            )}
+                          </View>
+                        ) : Platform.OS === "web" ? (
+                          React.createElement("audio", {
+                            src: block.uri,
+                            controls: true,
+                            style: { width: "100%", height: 38 },
+                          })
+                        ) : (
+                          <Text style={{ fontSize: 12.5, color: "#c8a34b" }}>
+                            Voice recording ({formatSec(block.durationSec)})
+                          </Text>
+                        )}
+                      </View>
+                    ))}
+                  </View>
+
+                  {/* Add Block Toolbar: + Text | + Media | Record Voice */}
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                    <Pressable
+                      onPress={addTextBlock}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 6,
+                        borderRadius: 999,
+                        borderWidth: 1.2,
+                        borderColor: "#2e2c2a",
+                        backgroundColor: "#0a0a0b",
+                        paddingHorizontal: 12,
+                        paddingVertical: 7,
+                      }}
+                    >
+                      <Type size={14} color="#f5f0e6" />
+                      <Text style={{ fontSize: 12, fontWeight: "700", color: "#f5f0e6" }}>
+                        + Text
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={handleAddMedia}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 6,
+                        borderRadius: 999,
+                        borderWidth: 1.2,
+                        borderColor: "#2e2c2a",
+                        backgroundColor: "#0a0a0b",
+                        paddingHorizontal: 12,
+                        paddingVertical: 7,
+                      }}
+                    >
+                      <ImagePlus size={14} color="#c8a34b" />
+                      <Text style={{ fontSize: 12, fontWeight: "700", color: "#f5f0e6" }}>
+                        + Media
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => void handleToggleVoiceRecord()}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 6,
+                        borderRadius: 999,
+                        borderWidth: 1.2,
+                        borderColor: isRecording ? "#ef4444" : "#2e2c2a",
+                        backgroundColor: isRecording
+                          ? "rgba(239,68,68,0.18)"
+                          : "#0a0a0b",
+                        paddingHorizontal: 12,
+                        paddingVertical: 7,
+                      }}
+                    >
+                      {isRecording ? (
+                        <Square size={12} color="#fca5a5" fill="#fca5a5" />
+                      ) : (
+                        <Mic size={14} color="#fa8231" />
+                      )}
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: "700",
+                          color: isRecording ? "#fca5a5" : "#f5f0e6",
+                        }}
+                      >
+                        {isRecording ? `Stop (${formatSec(recordSeconds)})` : "+ Voice"}
+                      </Text>
+                    </Pressable>
+                  </View>
 
                   {/* Mood Pills */}
                   <ScrollView
@@ -780,7 +1069,7 @@ export default function JournalScreen() {
                     })}
                   </ScrollView>
 
-                  {/* Energy Selector + Media + Save Row */}
+                  {/* Energy + Save Row */}
                   <View
                     style={{
                       flexDirection: "row",
@@ -790,53 +1079,31 @@ export default function JournalScreen() {
                       gap: 10,
                     }}
                   >
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                      <Pressable
-                        onPress={handlePickMedia}
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: 6,
-                          borderRadius: 999,
-                          borderWidth: 1.2,
-                          borderColor: "#2e2c2a",
-                          backgroundColor: "#0a0a0b",
-                          paddingHorizontal: 12,
-                          paddingVertical: 7,
-                        }}
-                      >
-                        <ImagePlus size={14} color="#c8a34b" />
-                        <Text style={{ fontSize: 12, fontWeight: "700", color: "#f5f0e6" }}>
-                          Media
-                        </Text>
-                      </Pressable>
-
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                        {[25, 50, 75, 100].map((lvl) => (
-                          <Pressable
-                            key={lvl}
-                            onPress={() => setEnergy(lvl)}
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                      {[25, 50, 75, 100].map((lvl) => (
+                        <Pressable
+                          key={lvl}
+                          onPress={() => setEnergy(lvl)}
+                          style={{
+                            borderRadius: 8,
+                            borderWidth: 1,
+                            borderColor: energy === lvl ? "#fa8231" : "#262523",
+                            backgroundColor: energy === lvl ? "rgba(250,130,49,0.16)" : "#0a0a0b",
+                            paddingHorizontal: 8,
+                            paddingVertical: 4,
+                          }}
+                        >
+                          <Text
                             style={{
-                              borderRadius: 8,
-                              borderWidth: 1,
-                              borderColor: energy === lvl ? "#fa8231" : "#262523",
-                              backgroundColor: energy === lvl ? "rgba(250,130,49,0.16)" : "#0a0a0b",
-                              paddingHorizontal: 7,
-                              paddingVertical: 4,
+                              fontSize: 10.5,
+                              fontWeight: "700",
+                              color: energy === lvl ? "#fa8231" : "#78736c",
                             }}
                           >
-                            <Text
-                              style={{
-                                fontSize: 10.5,
-                                fontWeight: "700",
-                                color: energy === lvl ? "#fa8231" : "#78736c",
-                              }}
-                            >
-                              {lvl}%
-                            </Text>
-                          </Pressable>
-                        ))}
-                      </View>
+                            {lvl}%
+                          </Text>
+                        </Pressable>
+                      ))}
                     </View>
 
                     <Pressable
@@ -917,7 +1184,7 @@ export default function JournalScreen() {
                 </View>
               </View>
 
-              {/* Entries List */}
+              {/* Saved Entries List (renders exact mixed order of text, media & voice blocks!) */}
               {isLoading ? (
                 <ActivityIndicator color="#fa8231" style={{ paddingVertical: 32 }} />
               ) : error ? (
@@ -941,7 +1208,7 @@ export default function JournalScreen() {
                     No entries yet
                   </Text>
                   <Text style={{ fontSize: 12.5, color: "#9e9890" }}>
-                    Use the 30-Second Check-In above to write your first note.
+                    Use the composer above to mix text, media, and voice notes.
                   </Text>
                 </View>
               ) : (
@@ -957,7 +1224,7 @@ export default function JournalScreen() {
                           borderColor: "#2e2c2a",
                           backgroundColor: "#131315",
                           padding: 16,
-                          gap: 9,
+                          gap: 10,
                         }}
                       >
                         <View
@@ -1007,46 +1274,84 @@ export default function JournalScreen() {
                           {entry.title}
                         </Text>
 
-                        {entry.content ? (
-                          <Text style={{ fontSize: 14, color: "#d6d0c6", lineHeight: 21 }}>
-                            {entry.content}
-                          </Text>
-                        ) : null}
-
-                        {entry.signed_media_url ? (
-                          <View
-                            style={{
-                              borderRadius: 14,
-                              overflow: "hidden",
-                              borderWidth: 1,
-                              borderColor: "#262523",
-                              backgroundColor: "#000000",
-                              marginTop: 4,
-                            }}
-                          >
-                            {entry.media_type === "video" && Platform.OS === "web" ? (
-                              React.createElement("video", {
-                                src: entry.signed_media_url,
-                                controls: true,
-                                playsInline: true,
-                                preload: "metadata",
-                                style: {
-                                  width: "100%",
-                                  maxHeight: 340,
-                                  objectFit: "contain",
-                                  display: "block",
-                                  backgroundColor: "#000000",
-                                },
-                              })
-                            ) : (
-                              <Image
-                                source={{ uri: entry.signed_media_url }}
-                                style={{ width: "100%", height: 240 }}
-                                resizeMode="cover"
-                              />
-                            )}
-                          </View>
-                        ) : null}
+                        {/* Render blocks in exact user-arranged order */}
+                        <View style={{ gap: 10 }}>
+                          {entry.blocks.map((blk) => {
+                            if (blk.type === "text") {
+                              return (
+                                <Text
+                                  key={blk.id}
+                                  style={{ fontSize: 14.5, color: "#d6d0c6", lineHeight: 22 }}
+                                >
+                                  {blk.text}
+                                </Text>
+                              );
+                            }
+                            if (blk.type === "audio" && blk.url) {
+                              return (
+                                <View
+                                  key={blk.id}
+                                  style={{
+                                    borderRadius: 12,
+                                    borderWidth: 1,
+                                    borderColor: "#262523",
+                                    backgroundColor: "#0a0a0b",
+                                    padding: 8,
+                                    gap: 4,
+                                  }}
+                                >
+                                  <Text style={{ fontSize: 10.5, fontWeight: "700", color: "#c8a34b" }}>
+                                    🎙 Voice note{blk.durationSec ? ` · ${formatSec(blk.durationSec)}` : ""}
+                                  </Text>
+                                  {Platform.OS === "web"
+                                    ? React.createElement("audio", {
+                                        src: blk.url,
+                                        controls: true,
+                                        style: { width: "100%", height: 36 },
+                                      })
+                                    : null}
+                                </View>
+                              );
+                            }
+                            if (blk.type === "media" && blk.url) {
+                              return (
+                                <View
+                                  key={blk.id}
+                                  style={{
+                                    borderRadius: 14,
+                                    overflow: "hidden",
+                                    borderWidth: 1,
+                                    borderColor: "#262523",
+                                    backgroundColor: "#000000",
+                                  }}
+                                >
+                                  {blk.mediaKind === "video" && Platform.OS === "web" ? (
+                                    React.createElement("video", {
+                                      src: blk.url,
+                                      controls: true,
+                                      playsInline: true,
+                                      preload: "metadata",
+                                      style: {
+                                        width: "100%",
+                                        maxHeight: 340,
+                                        objectFit: "contain",
+                                        display: "block",
+                                        backgroundColor: "#000000",
+                                      },
+                                    })
+                                  ) : (
+                                    <Image
+                                      source={{ uri: blk.url }}
+                                      style={{ width: "100%", height: 240 }}
+                                      resizeMode="cover"
+                                    />
+                                  )}
+                                </View>
+                              );
+                            }
+                            return null;
+                          })}
+                        </View>
                       </View>
                     );
                   })}
