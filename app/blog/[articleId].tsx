@@ -15,6 +15,7 @@ import { router, useLocalSearchParams, type Href } from "expo-router";
 import { ArrowLeft, Clock, Share2 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "@/components/ui/Avatar";
+import { ensureRichEditorStyles } from "@/components/blog/RichBlogEditor";
 import { ShareVideoModal } from "@/components/video/ShareVideoModal";
 import { supabase } from "@/integrations/supabase/client";
 import { getAppUrl } from "@/lib/utils/appUrl";
@@ -241,6 +242,7 @@ export default function BlogArticleScreen() {
   });
 
   useEffect(() => {
+    ensureRichEditorStyles();
     if (Platform.OS === "web" && typeof document !== "undefined" && article?.title) {
       document.title = `${article.title} — Postrama Blog`;
     }
@@ -429,7 +431,14 @@ export default function BlogArticleScreen() {
               </View>
             </Pressable>
 
-            <View style={{ gap: 14 }}>{renderArticleBlocks(article.content)}</View>
+            <View style={{ gap: 14 }}>
+              {Platform.OS === "web" && /<[a-z][\s\S]*>/i.test(article.content)
+                ? React.createElement("div", {
+                    className: "postrama-rich-editor",
+                    dangerouslySetInnerHTML: { __html: article.content },
+                  })
+                : renderArticleBlocks(article.content)}
+            </View>
           </View>
         </ScrollView>
       )}
