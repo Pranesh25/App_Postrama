@@ -21,6 +21,7 @@ import {
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CompeteAdminTab } from "@/components/compete/CompeteAdminTab";
+import { DoodleCountdown } from "@/components/compete/DoodleCountdown";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/providers/AuthProvider";
 
@@ -42,6 +43,8 @@ interface CompetitionRow {
   prize_breakdown?: string | null;
   start_date: string;
   end_date: string;
+  starts_at?: string | null;
+  ends_at?: string | null;
   rules?: string | null;
   published_at: string | null;
   is_draft?: boolean;
@@ -283,6 +286,15 @@ export default function CompeteScreen() {
 
                   {c.prize_breakdown ? (
                     <Text style={styles.breakdownText}>{c.prize_breakdown}</Text>
+                  ) : null}
+
+                  {tab === "ongoing" ? (
+                    <DoodleCountdown
+                      startDate={c.start_date}
+                      endDate={c.end_date}
+                      startsAt={c.starts_at}
+                      endsAt={c.ends_at}
+                    />
                   ) : null}
 
                   <View style={styles.dateRow}>
