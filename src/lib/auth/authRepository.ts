@@ -14,6 +14,18 @@ import {
 
 const REFERRAL_KEY = "postrama_referral_code_v1";
 
+function buildAuthRedirectUrl(path: "auth/callback" | "reset-password", next?: string | null): string {
+  if (path === "reset-password") {
+    return Platform.OS === "web"
+      ? Linking.createURL("reset-password")
+      : getAuthRedirectUrl("reset-password");
+  }
+  const safeNext = sanitizeNextPath(next);
+  return Platform.OS === "web"
+    ? Linking.createURL("auth/callback", { queryParams: { next: safeNext } })
+    : `${getAuthRedirectUrl("auth/callback")}?next=${encodeURIComponent(safeNext)}`;
+}
+
 export interface AuthActionResult {
   ok: boolean;
   source: DataSourceMode;
@@ -179,13 +191,7 @@ export async function signInWithGoogle(
   }
 
   try {
-    // Use expo-linking so web resolves to current origin and native uses com.postrama.app://
-    const redirectTo =
-      Platform.OS === "web"
-        ? Linking.createURL("auth/callback", {
-            queryParams: { next: safeNext },
-          })
-        : `${getAuthRedirectUrl("auth/callback")}?next=${encodeURIComponent(safeNext)}`;
+    const redirectTo = buildAuthRedirectUrl("auth/callback", safeNext);
 
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: "google",
@@ -267,7 +273,7 @@ export async function signUpWithEmail(params: {
   }
 
   try {
-    const redirectTo = `${getAuthRedirectUrl("auth/callback")}?next=${encodeURIComponent(safeNext)}`;
+    const redirectTo = buildAuthRedirectUrl("auth/callback", safeNext);
     const { data, error } = await supabase.auth.signUp({
       email: normalized,
       password: params.password,
@@ -309,7 +315,7 @@ export async function requestPasswordReset(
   email: string
 ): Promise<AuthActionResult> {
   const normalized = email.trim().toLowerCase();
-  const redirectTo = getAuthRedirectUrl("reset-password");
+  const redirectTo = buildAuthRedirectUrl("reset-password");
 
   if (!supabase) {
     return { ok: false, source: "supabase", message: "Supabase is not configured." };
