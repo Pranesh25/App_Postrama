@@ -13,12 +13,12 @@ import { router } from "expo-router";
 import {
   BarChart3,
   Check,
+  Clapperboard,
   Film,
   ListVideo,
   Pencil,
   Play,
   X,
-  Zap,
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
@@ -365,7 +365,7 @@ export default function VideoSettingsScreen() {
                   {[
                     { label: "Total Views", value: formatViewCount(totalViews), color: "#fa8231" },
                     { label: "Videos", value: String(videos.length), color: "#f5f0e6" },
-                    { label: "Reels", value: String(reels.length), color: "#c8a34b" },
+                    { label: "Clips", value: String(reels.length), color: "#c8a34b" },
                     { label: "Likes", value: String(totalLikes), color: "#6ee7b7" },
                     { label: "Comments", value: String(totalComments), color: "#e8dec8" },
                   ].map((stat) => (
@@ -398,7 +398,7 @@ export default function VideoSettingsScreen() {
                 {(
                   [
                     { id: "videos", label: "Videos", Icon: Film },
-                    { id: "reels", label: "Reels", Icon: Zap },
+                    { id: "reels", label: "Clips", Icon: Clapperboard },
                     { id: "playlists", label: "Playlists", Icon: ListVideo },
                   ] as const
                 ).map(({ id, label, Icon }) => {
@@ -475,14 +475,14 @@ export default function VideoSettingsScreen() {
                   }}
                 >
                   <Text style={{ fontSize: 14, fontWeight: "800", color: "#f5f0e6" }}>
-                    No {tab === "videos" ? "videos" : "reels"} uploaded yet
+                    No {tab === "videos" ? "videos" : "clips"} uploaded yet
                   </Text>
                   <Pressable
                     onPress={() =>
                       router.push({
-                        pathname: "/video/upload",
-                        params: { kind: tab === "videos" ? "video" : "reel" },
-                      })
+                        pathname: "/video/upload" as never,
+                        params: { kind: tab === "videos" ? "video" : "clip" },
+                      } as never)
                     }
                     style={{
                       borderRadius: 999,
@@ -492,7 +492,7 @@ export default function VideoSettingsScreen() {
                     }}
                   >
                     <Text style={{ fontSize: 12.5, fontWeight: "800", color: "#ffffff" }}>
-                      Upload {tab === "videos" ? "video" : "short"} ✦
+                      Upload {tab === "videos" ? "video" : "clip"} ✦
                     </Text>
                   </Pressable>
                 </View>

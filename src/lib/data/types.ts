@@ -136,6 +136,7 @@ export interface CreatePostInput {
   pollOptions?: string[];
   mediaUrls?: string[] | null;
   mediaType?: "image" | "video" | "audio" | null;
+  thumbnailUrl?: string | null;
   isLocked?: boolean;
   unlockPrice?: number | null;
   previewText?: string | null;

@@ -10,7 +10,7 @@ import {
 } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { MessageCircle, Share2, Zap } from "lucide-react-native";
+import { Clapperboard, MessageCircle, Share2 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { VideoBottomNav } from "@/components/video/VideoBottomNav";
@@ -30,7 +30,7 @@ type ReelRow = {
 export default function VideoReelsScreen() {
   useEffect(() => {
     if (Platform.OS === "web" && typeof document !== "undefined") {
-      document.title = "Reels — Postrama";
+      document.title = "Clips — Postrama";
     }
   }, []);
 
@@ -98,9 +98,9 @@ export default function VideoReelsScreen() {
         >
           <View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Zap size={17} color="#c8a34b" fill="#c8a34b" />
+              <Clapperboard size={17} color="#c8a34b" />
               <Text style={{ fontSize: 19, fontWeight: "900", color: "#f5f0e6" }}>
-                Reels
+                Clips
               </Text>
             </View>
             <Svg width={52} height={6} viewBox="0 0 52 6">
@@ -145,16 +145,16 @@ export default function VideoReelsScreen() {
               marginTop: 24,
             }}
           >
-            <Zap size={30} color="#c8a34b" fill="#c8a34b" />
+            <Clapperboard size={30} color="#c8a34b" />
             <Text style={{ fontSize: 16, fontWeight: "800", color: "#f5f0e6" }}>
-              No Reels yet
+              No Clips yet
             </Text>
             <Text style={{ fontSize: 12.5, color: "#9e9890", textAlign: "center" }}>
               Short vertical videos appear here.
             </Text>
             <Pressable
               onPress={() =>
-                router.push({ pathname: "/video/upload", params: { kind: "reel" } })
+                router.push({ pathname: "/video/upload" as never, params: { kind: "clip" } } as never)
               }
               style={{
                 marginTop: 6,
@@ -165,7 +165,7 @@ export default function VideoReelsScreen() {
               }}
             >
               <Text style={{ fontSize: 12.5, fontWeight: "800", color: "#ffffff" }}>
-                Upload your first reel ✦
+                Upload your first clip ✦
               </Text>
             </Pressable>
           </View>
@@ -284,7 +284,7 @@ export default function VideoReelsScreen() {
         )}
       </ScrollView>
 
-      <VideoBottomNav active="reels" />
+      <VideoBottomNav active="clips" />
     </SafeAreaView>
   );
 }

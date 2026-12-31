@@ -1,161 +1,223 @@
-import React, { useState } from "react";
-import { Modal, Pressable, Text, View } from "react-native";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Animated,
+  Dimensions,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { router } from "expo-router";
-import { Film, Home, Plus, Settings, X, Zap } from "lucide-react-native";
+import {
+  Clapperboard,
+  Film,
+  Home,
+  Plus,
+  Settings,
+  X,
+} from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Circle } from "react-native-svg";
+import Svg, { Path } from "react-native-svg";
 
-export type VideoNavTab = "home" | "reels" | "settings";
+export type VideoNavTab = "home" | "videos" | "clips" | "settings";
+
+const USE_NATIVE_DRIVER = Platform.OS !== "web";
+const BAR_HEIGHT = 62;
+const CIRCLE_SIZE = 50;
+const NOTCH_OVERHANG = 18;
+const SIDE_MARGIN = 14;
+const CORNER_R = 22;
+
+const NAV_ITEMS = [
+  { id: "home", label: "Feed", Icon: Home },
+  { id: "videos", label: "Videos", Icon: Film },
+  { id: "upload", label: "Upload", Icon: Plus },
+  { id: "clips", label: "Clips", Icon: Clapperboard },
+  { id: "settings", label: "Channel", Icon: Settings },
+] as const;
+
+function buildNotchedTrackPath(trackW: number, centerX: number): string {
+  const outer = 48;
+  const inner = 29;
+  const depth = 39;
+
+  return [
+    `M 0 0`,
+    `L ${centerX - outer} 0`,
+    `C ${centerX - inner} 0, ${centerX - inner} ${depth}, ${centerX} ${depth}`,
+    `C ${centerX + inner} ${depth}, ${centerX + inner} 0, ${centerX + outer} 0`,
+    `L ${trackW} 0`,
+    `L ${trackW} ${BAR_HEIGHT}`,
+    `L 0 ${BAR_HEIGHT}`,
+    `Z`,
+  ].join(" ");
+}
 
 interface VideoBottomNavProps {
-  active: VideoNavTab;
+  active: Exclude<VideoNavTab, "home">;
 }
 
 /**
- * Special floating bottom navigation bar exclusively for /video pages:
- * 1. Home (/video)
- * 2. Reels (/video/reels)
- * 3. + Upload modal (1. Upload video, 2. Upload shorts/reels)
- * 4. Channel Settings (/video/settings)
+ * Curved U-notch bottom navigation bar matching Postrama's exact AnimatedTabBar style.
+ * Order: Home (Feed /) | Videos (/video) | + Upload | Clips (/video/reels) | Channel (/video/settings)
  */
 export function VideoBottomNav({ active }: VideoBottomNavProps) {
-  const insets = useSafeAreaInsets();
+  const safeInsets = useSafeAreaInsets();
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [barWidth, setBarWidth] = useState(
+    Math.min(Math.max(Dimensions.get("window").width - SIDE_MARGIN * 2, 280), 680)
+  );
 
-  const navItem = (
-    tab: VideoNavTab,
-    label: string,
-    route: "/video" | "/video/reels" | "/video/settings",
-    Icon: React.ComponentType<{ color: string; size: number; strokeWidth?: number }>,
-    doodled = false
-  ) => {
-    const isActive = active === tab;
-    return (
-      <Pressable
-        onPress={() => {
-          if (!isActive) router.replace(route);
-        }}
-        accessibilityRole="tab"
-        accessibilityState={{ selected: isActive }}
-        accessibilityLabel={label}
-        style={({ pressed }) => [
-          {
-            flex: 1,
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 2,
-            height: 58,
-          },
-          pressed && { opacity: 0.75 },
-        ]}
-      >
-        <View
-          style={{
-            width: 34,
-            height: 34,
-            borderRadius: 17,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: isActive ? "rgba(250,130,49,0.18)" : "transparent",
-            position: "relative",
-          }}
-        >
-          {doodled && isActive ? (
-            <Svg
-              viewBox="0 0 36 36"
-              width={34}
-              height={34}
-              style={{ position: "absolute", top: 0, left: 0 }}
-              pointerEvents="none"
-            >
-              <Circle
-                cx={18}
-                cy={18}
-                r={16}
-                fill="none"
-                stroke="#fa8231"
-                strokeWidth={1.6}
-                strokeDasharray="5 3"
-              />
-            </Svg>
-          ) : null}
-          <Icon
-            size={20}
-            color={isActive ? "#fa8231" : "#9e9890"}
-            strokeWidth={isActive ? 2.4 : 1.9}
-          />
-        </View>
-        <Text
-          style={{
-            fontSize: 10.5,
-            fontWeight: isActive ? "800" : "600",
-            color: isActive ? "#fa8231" : "#9e9890",
-          }}
-        >
-          {label}
-        </Text>
-      </Pressable>
-    );
+  const activeIdx = useMemo(() => {
+    if (active === "videos") return 1;
+    if (active === "clips") return 3;
+    return 4; // settings / channel
+  }, [active]);
+
+  const animIndex = useRef(new Animated.Value(activeIdx)).current;
+  const popScale = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    Animated.spring(animIndex, {
+      toValue: activeIdx,
+      stiffness: 220,
+      damping: 22,
+      mass: 0.9,
+      useNativeDriver: USE_NATIVE_DRIVER,
+    }).start();
+
+    popScale.setValue(0.86);
+    Animated.spring(popScale, {
+      toValue: 1,
+      stiffness: 280,
+      damping: 16,
+      useNativeDriver: USE_NATIVE_DRIVER,
+    }).start();
+  }, [activeIdx, animIndex, popScale]);
+
+  const count = NAV_ITEMS.length;
+  const innerPad = 12;
+  const usableW = Math.max(100, barWidth - innerPad * 2);
+  const tabW = usableW / count;
+  const firstCenter = innerPad + tabW / 2;
+  const lastCenter = innerPad + tabW * (count - 0.5);
+
+  const trackW = Math.round(barWidth) * 3;
+  const trackNotchCenter = trackW / 2;
+  const trackPath = useMemo(
+    () => buildNotchedTrackPath(trackW, trackNotchCenter),
+    [trackW, trackNotchCenter]
+  );
+
+  const notchTranslateX = animIndex.interpolate({
+    inputRange: [0, count - 1],
+    outputRange: [firstCenter - trackNotchCenter, lastCenter - trackNotchCenter],
+  });
+
+  const circleTranslateX = animIndex.interpolate({
+    inputRange: [0, count - 1],
+    outputRange: [firstCenter - CIRCLE_SIZE / 2, lastCenter - CIRCLE_SIZE / 2],
+  });
+
+  const ActiveIcon = NAV_ITEMS[activeIdx]?.Icon ?? Film;
+
+  const handlePress = (id: (typeof NAV_ITEMS)[number]["id"]) => {
+    if (id === "home") {
+      router.replace("/");
+    } else if (id === "videos") {
+      if (active !== "videos") router.replace("/video" as never);
+    } else if (id === "upload") {
+      setUploadOpen(true);
+    } else if (id === "clips") {
+      if (active !== "clips") router.replace("/video/reels" as never);
+    } else if (id === "settings") {
+      if (active !== "settings") router.replace("/video/settings" as never);
+    }
   };
 
   return (
     <>
       <View
-        style={{
-          width: "100%",
-          alignItems: "center",
-          paddingHorizontal: 14,
-          paddingTop: 6,
-          paddingBottom: Math.max(insets.bottom, 10),
-          backgroundColor: "#000000",
-        }}
+        style={[
+          styles.outerWrap,
+          { paddingBottom: Math.max(safeInsets.bottom, 10) },
+        ]}
+        pointerEvents="box-none"
       >
         <View
-          style={{
-            width: "100%",
-            maxWidth: 540,
-            height: 64,
-            borderRadius: 24,
-            backgroundColor: "#161618",
-            borderWidth: 1.2,
-            borderColor: "#2c2c30",
-            flexDirection: "row",
-            alignItems: "center",
-            paddingHorizontal: 6,
+          style={[styles.barShell, { width: "100%", maxWidth: 680 }]}
+          onLayout={(e) => {
+            const w = e.nativeEvent.layout.width;
+            if (w > 100 && Math.abs(w - barWidth) > 1) {
+              setBarWidth(w);
+            }
           }}
         >
-          {navItem("home", "Home", "/video", Home)}
-          {navItem("reels", "Reels", "/video/reels", Zap)}
+          {/* Clipped rounded black bar carrying the sliding SVG notch */}
+          <View style={styles.barClip}>
+            <Animated.View
+              style={[
+                styles.svgTrackWrap,
+                {
+                  width: trackW,
+                  transform: [{ translateX: notchTranslateX }],
+                },
+              ]}
+            >
+              <Svg width={trackW} height={BAR_HEIGHT}>
+                <Path
+                  d={trackPath}
+                  fill="#161618"
+                  stroke="#2c2c30"
+                  strokeWidth={1}
+                />
+              </Svg>
+            </Animated.View>
+          </View>
 
-          {/* Center + Upload Trigger */}
-          <Pressable
-            onPress={() => setUploadOpen(true)}
-            accessibilityRole="button"
-            accessibilityLabel="Upload video or short"
-            style={({ pressed }) => [
+          {/* Floating orange active circle */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.floatingCircle,
               {
-                width: 52,
-                height: 52,
-                marginHorizontal: 6,
-                marginTop: -18,
-                borderRadius: 26,
-                backgroundColor: "#fa8231",
-                borderWidth: 3,
-                borderColor: "#000000",
-                alignItems: "center",
-                justifyContent: "center",
-                shadowColor: "#c8a34b",
-                shadowOffset: { width: 2, height: 2 },
-                shadowOpacity: 0.7,
-                shadowRadius: 0,
+                transform: [
+                  { translateX: circleTranslateX },
+                  { scale: popScale },
+                ],
               },
-              pressed && { opacity: 0.85 },
             ]}
           >
-            <Plus size={25} color="#ffffff" strokeWidth={2.8} />
-          </Pressable>
+            <ActiveIcon color="#ffffff" size={22} strokeWidth={2.2} />
+          </Animated.View>
 
-          {navItem("settings", "Channel", "/video/settings", Settings, true)}
+          {/* Interactive tab hit targets */}
+          <View style={[styles.buttonsRow, { paddingHorizontal: innerPad }]}>
+            {NAV_ITEMS.map((item, idx) => {
+              const isFocused = idx === activeIdx;
+              const Icon = item.Icon;
+              const isUpload = item.id === "upload";
+              return (
+                <Pressable
+                  key={item.id}
+                  onPress={() => handlePress(item.id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.label}
+                  style={styles.tabButton}
+                >
+                  {!isFocused ? (
+                    <Icon
+                      color={isUpload ? "#fa8231" : "#b5b5bb"}
+                      size={isUpload ? 24 : 21}
+                      strokeWidth={isUpload ? 2.6 : 1.8}
+                    />
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
       </View>
 
@@ -168,37 +230,11 @@ export function VideoBottomNav({ active }: VideoBottomNavProps) {
       >
         <Pressable
           onPress={() => setUploadOpen(false)}
-          style={{
-            flex: 1,
-            backgroundColor: "rgba(0,0,0,0.78)",
-            justifyContent: "flex-end",
-            alignItems: "center",
-            padding: 16,
-          }}
+          style={styles.modalBackdrop}
         >
-          <View
-            style={{
-              width: "100%",
-              maxWidth: 420,
-              borderRadius: 22,
-              borderWidth: 1.4,
-              borderColor: "#2e2c2a",
-              backgroundColor: "#131315",
-              padding: 16,
-              gap: 10,
-            }}
-          >
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                marginBottom: 2,
-              }}
-            >
-              <Text style={{ fontSize: 16, fontWeight: "800", color: "#f5f0e6" }}>
-                Create
-              </Text>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Create</Text>
               <Pressable onPress={() => setUploadOpen(false)} hitSlop={8}>
                 <X size={18} color="#9e9890" />
               </Pressable>
@@ -207,51 +243,37 @@ export function VideoBottomNav({ active }: VideoBottomNavProps) {
             <Pressable
               onPress={() => {
                 setUploadOpen(false);
-                router.push({ pathname: "/video/upload", params: { kind: "video" } });
+                router.push({
+                  pathname: "/video/upload" as never,
+                  params: { kind: "video" },
+                } as never);
               }}
               style={({ pressed }) => [
-                {
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 12,
-                  borderRadius: 14,
-                  backgroundColor: "#0a0a0b",
-                  borderWidth: 1.2,
-                  borderColor: "rgba(250,130,49,0.45)",
-                  padding: 14,
-                },
+                styles.choiceRow,
+                { borderColor: "rgba(250,130,49,0.45)" },
                 pressed && { opacity: 0.8 },
               ]}
             >
               <Film size={20} color="#fa8231" />
-              <Text style={{ fontSize: 14, fontWeight: "700", color: "#f5f0e6" }}>
-                Upload video
-              </Text>
+              <Text style={styles.choiceText}>Upload video</Text>
             </Pressable>
 
             <Pressable
               onPress={() => {
                 setUploadOpen(false);
-                router.push({ pathname: "/video/upload", params: { kind: "reel" } });
+                router.push({
+                  pathname: "/video/upload" as never,
+                  params: { kind: "clip" },
+                } as never);
               }}
               style={({ pressed }) => [
-                {
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 12,
-                  borderRadius: 14,
-                  backgroundColor: "#0a0a0b",
-                  borderWidth: 1.2,
-                  borderColor: "rgba(200,163,75,0.45)",
-                  padding: 14,
-                },
+                styles.choiceRow,
+                { borderColor: "rgba(200,163,75,0.45)" },
                 pressed && { opacity: 0.8 },
               ]}
             >
-              <Zap size={20} color="#c8a34b" fill="#c8a34b" />
-              <Text style={{ fontSize: 14, fontWeight: "700", color: "#f5f0e6" }}>
-                Upload shorts / reel
-              </Text>
+              <Clapperboard size={20} color="#c8a34b" />
+              <Text style={styles.choiceText}>Upload clip</Text>
             </Pressable>
           </View>
         </Pressable>
@@ -259,3 +281,111 @@ export function VideoBottomNav({ active }: VideoBottomNavProps) {
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  outerWrap: {
+    width: "100%",
+    alignItems: "center",
+    paddingHorizontal: SIDE_MARGIN,
+    paddingTop: 4,
+    backgroundColor: "#000000",
+  },
+  barShell: {
+    height: BAR_HEIGHT + NOTCH_OVERHANG,
+    justifyContent: "flex-end",
+  },
+  barClip: {
+    height: BAR_HEIGHT,
+    width: "100%",
+    overflow: "hidden",
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    borderBottomLeftRadius: CORNER_R,
+    borderBottomRightRadius: CORNER_R,
+    backgroundColor: "transparent",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.35,
+    shadowRadius: 14,
+    elevation: 12,
+  },
+  svgTrackWrap: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    height: BAR_HEIGHT,
+  },
+  floatingCircle: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    width: CIRCLE_SIZE,
+    height: CIRCLE_SIZE,
+    borderRadius: CIRCLE_SIZE / 2,
+    backgroundColor: "#fa8231",
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#fa8231",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.45,
+    shadowRadius: 10,
+    elevation: 14,
+  },
+  buttonsRow: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: BAR_HEIGHT,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  tabButton: {
+    flex: 1,
+    height: BAR_HEIGHT,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.78)",
+    justifyContent: "flex-end",
+    alignItems: "center",
+    padding: 16,
+  },
+  modalCard: {
+    width: "100%",
+    maxWidth: 420,
+    borderRadius: 22,
+    borderWidth: 1.4,
+    borderColor: "#2e2c2a",
+    backgroundColor: "#131315",
+    padding: 16,
+    gap: 10,
+  },
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 2,
+  },
+  modalTitle: {
+    fontSize: 16,
+    fontWeight: "800",
+    color: "#f5f0e6",
+  },
+  choiceRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    borderRadius: 14,
+    backgroundColor: "#0a0a0b",
+    borderWidth: 1.2,
+    padding: 14,
+  },
+  choiceText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#f5f0e6",
+  },
+});

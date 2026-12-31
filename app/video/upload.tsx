@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -10,30 +11,126 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import * as ImagePicker from "expo-image-picker";
 import { router, useLocalSearchParams } from "expo-router";
-import { ArrowLeft, Film, Upload, X, Zap } from "lucide-react-native";
+import {
+  ArrowLeft,
+  Check,
+  Hash,
+  Image as ImageIcon,
+  Plus,
+  Upload,
+  X,
+} from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { DoodleLoader } from "@/components/ui/DoodleLoader";
-import { MAX_POST_MEDIA_BYTES, uploadPostMedia } from "@/lib/data/mediaUpload";
+import {
+  MAX_POST_MEDIA_BYTES,
+  MAX_RAW_PHOTO_INPUT_BYTES,
+  uploadPostMedia,
+} from "@/lib/data/mediaUpload";
 import { createPost } from "@/lib/data/postRepository";
 import { useAuth } from "@/providers/AuthProvider";
 
-const CATEGORIES = ["Tech", "Music", "Vlogs", "Design", "Gaming", "News"] as const;
+const MAX_HASHTAGS = 7;
+
+type AutoThumb = {
+  id: string;
+  uri: string;
+  blob: Blob;
+};
+
+/**
+ * Extracts 3 crisp JPEG thumbnail snapshots (15%, 45%, 75%) from an uploaded video on web.
+ */
+async function extractVideoFramesWeb(videoUrl: string): Promise<AutoThumb[]> {
+  if (Platform.OS !== "web" || typeof document === "undefined") return [];
+
+  const video = document.createElement("video");
+  video.src = videoUrl;
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = "auto";
+
+  try {
+    await new Promise<void>((res, rej) => {
+      const t = setTimeout(() => rej(new Error("timeout")), 8000);
+      video.onloadedmetadata = () => {
+        clearTimeout(t);
+        res();
+      };
+      video.onerror = () => {
+        clearTimeout(t);
+        rej(new Error("error"));
+      };
+      video.load();
+    });
+
+    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 1;
+    const fractions = [0.15, 0.45, 0.75];
+    const vw = video.videoWidth || 640;
+    const vh = video.videoHeight || 360;
+    const scale = Math.min(1, 640 / Math.max(vw, vh, 1));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(2, Math.round(vw * scale));
+    canvas.height = Math.max(2, Math.round(vh * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return [];
+
+    const results: AutoThumb[] = [];
+    for (let i = 0; i < fractions.length; i++) {
+      const seekTime = Math.max(0.1, Math.min(dur - 0.1, dur * fractions[i]));
+      await new Promise<void>((res) => {
+        const t = setTimeout(res, 2500);
+        video.onseeked = () => {
+          clearTimeout(t);
+          res();
+        };
+        video.currentTime = seekTime;
+      });
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>((res) =>
+        canvas.toBlob((b) => res(b), "image/jpeg", 0.78)
+      );
+      if (blob) {
+        results.push({
+          id: `auto-${i}`,
+          uri: URL.createObjectURL(blob),
+          blob,
+        });
+      }
+    }
+    return results;
+  } catch {
+    return [];
+  } finally {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  }
+}
 
 export default function VideoUploadScreen() {
   const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ kind?: string }>();
   const { user, isAuthenticated } = useAuth();
 
-  const [kind, setKind] = useState<"video" | "reel">(
-    params.kind === "reel" ? "reel" : "video"
-  );
+  // Locked to whichever option the user picked in the "+" menu (no switcher tab!)
+  const isClip = params.kind === "clip" || params.kind === "reel";
+
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [category, setCategory] = useState<string>("Tech");
+  const [tagInput, setTagInput] = useState("");
+  const [hashtags, setHashtags] = useState<string[]>([]);
+
   const [videoUri, setVideoUri] = useState<string | null>(null);
   const [videoFile, setVideoFile] = useState<Blob | undefined>(undefined);
   const [videoMime, setVideoMime] = useState<string | undefined>(undefined);
+
+  const [autoThumbs, setAutoThumbs] = useState<AutoThumb[]>([]);
+  const [extractingThumbs, setExtractingThumbs] = useState(false);
+  const [customThumb, setCustomThumb] = useState<{ uri: string; file?: Blob } | null>(null);
+  const [selectedThumbId, setSelectedThumbId] = useState<string | null>(null); // "custom" | "auto-0" | "auto-1" | "auto-2"
+
   const [publishing, setPublishing] = useState(false);
   const [notice, setNotice] = useState<{ kind: "error" | "ok"; text: string } | null>(
     null
@@ -41,9 +138,9 @@ export default function VideoUploadScreen() {
 
   useEffect(() => {
     if (Platform.OS === "web" && typeof document !== "undefined") {
-      document.title = kind === "reel" ? "Upload Reel — Postrama" : "Upload Video — Postrama";
+      document.title = isClip ? "Upload Clip — Postrama" : "Upload Video — Postrama";
     }
-  }, [kind]);
+  }, [isClip]);
 
   useEffect(() => {
     if (!notice) return;
@@ -53,11 +150,52 @@ export default function VideoUploadScreen() {
 
   useEffect(() => {
     return () => {
-      if (Platform.OS === "web" && videoUri?.startsWith("blob:")) {
-        URL.revokeObjectURL(videoUri);
+      if (Platform.OS === "web") {
+        if (videoUri?.startsWith("blob:")) URL.revokeObjectURL(videoUri);
+        autoThumbs.forEach((t) => {
+          if (t.uri.startsWith("blob:")) URL.revokeObjectURL(t.uri);
+        });
       }
     };
-  }, [videoUri]);
+  }, [videoUri, autoThumbs]);
+
+  const addHashtag = (raw: string) => {
+    const cleaned = raw.toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 28);
+    if (!cleaned) {
+      setTagInput("");
+      return;
+    }
+    if (hashtags.includes(cleaned)) {
+      setTagInput("");
+      return;
+    }
+    if (hashtags.length >= MAX_HASHTAGS) {
+      setNotice({
+        kind: "error",
+        text: `You can add up to ${MAX_HASHTAGS} hashtags.`,
+      });
+      setTagInput("");
+      return;
+    }
+    setHashtags((prev) => [...prev, cleaned]);
+    setTagInput("");
+  };
+
+  const removeHashtag = (tag: string) => {
+    setHashtags((prev) => prev.filter((t) => t !== tag));
+  };
+
+  const prepareAutoThumbs = async (url: string) => {
+    if (Platform.OS !== "web") return;
+    setExtractingThumbs(true);
+    setAutoThumbs([]);
+    const frames = await extractVideoFramesWeb(url);
+    setAutoThumbs(frames);
+    if (frames.length > 0 && !customThumb) {
+      setSelectedThumbId(frames[0].id);
+    }
+    setExtractingThumbs(false);
+  };
 
   const handlePickVideo = async () => {
     setNotice(null);
@@ -76,9 +214,13 @@ export default function VideoUploadScreen() {
             });
             return;
           }
+          const url = URL.createObjectURL(file);
           setVideoFile(file);
           setVideoMime(file.type);
-          setVideoUri(URL.createObjectURL(file));
+          setVideoUri(url);
+          setCustomThumb(null);
+          setSelectedThumbId(null);
+          void prepareAutoThumbs(url);
         };
         input.click();
         return;
@@ -114,6 +256,54 @@ export default function VideoUploadScreen() {
     }
   };
 
+  const handlePickCustomThumbnail = async () => {
+    setNotice(null);
+    try {
+      if (Platform.OS === "web" && typeof document !== "undefined") {
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = "image/jpeg,image/png,image/webp";
+        input.onchange = () => {
+          const file = input.files?.[0];
+          if (!file) return;
+          if (file.size > MAX_RAW_PHOTO_INPUT_BYTES) {
+            setNotice({
+              kind: "error",
+              text: "That image is too large. Please pick a smaller image.",
+            });
+            return;
+          }
+          const url = URL.createObjectURL(file);
+          setCustomThumb({ uri: url, file });
+          setSelectedThumbId("custom");
+        };
+        input.click();
+        return;
+      }
+
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setNotice({ kind: "error", text: "Allow photo access to pick a thumbnail." });
+        return;
+      }
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: isClip ? [9, 16] : [16, 9],
+        quality: 0.8,
+      });
+      if (!picked.canceled && picked.assets[0]?.uri) {
+        setCustomThumb({ uri: picked.assets[0].uri });
+        setSelectedThumbId("custom");
+      }
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Could not pick thumbnail.",
+      });
+    }
+  };
+
   const handlePublish = async () => {
     setNotice(null);
     if (!isAuthenticated || !user?.id) {
@@ -121,7 +311,10 @@ export default function VideoUploadScreen() {
       return;
     }
     if (!videoUri) {
-      setNotice({ kind: "error", text: "Please select a video first." });
+      setNotice({
+        kind: "error",
+        text: `Please select a ${isClip ? "clip" : "video"} first.`,
+      });
       return;
     }
     if (!title.trim()) {
@@ -131,26 +324,49 @@ export default function VideoUploadScreen() {
 
     setPublishing(true);
     try {
-      const uploaded = await uploadPostMedia(user.id, {
+      const uploadedVideo = await uploadPostMedia(user.id, {
         file: videoFile,
         uri: videoUri,
         kind: "video",
         mimeType: videoMime,
       });
 
-      // Tag reels cleanly with #shorts / #reel + category so /video & /video/reels filter accurately
-      const tagSuffix =
-        kind === "reel"
-          ? `\n\n#shorts #${category.toLowerCase()}`
-          : `\n\n#${category.toLowerCase()}`;
-      const finalContent = `${description.trim()}${tagSuffix}`.trim();
+      // Upload selected thumbnail (custom photo OR auto-generated frame from video)
+      let thumbnailUrl: string | null = null;
+      if (selectedThumbId === "custom" && customThumb) {
+        const upThumb = await uploadPostMedia(user.id, {
+          file: customThumb.file,
+          uri: customThumb.uri,
+          kind: "image",
+        });
+        thumbnailUrl = upThumb.url;
+      } else if (selectedThumbId?.startsWith("auto-")) {
+        const frame = autoThumbs.find((f) => f.id === selectedThumbId);
+        if (frame) {
+          const upThumb = await uploadPostMedia(user.id, {
+            file: frame.blob,
+            uri: frame.uri,
+            kind: "image",
+          });
+          thumbnailUrl = upThumb.url;
+        }
+      }
+
+      const tagList = [
+        ...(isClip ? ["shorts"] : []),
+        ...hashtags,
+      ];
+      const tagLine =
+        tagList.length > 0 ? `\n\n${tagList.map((t) => `#${t}`).join(" ")}` : "";
+      const finalContent = `${description.trim()}${tagLine}`.trim();
 
       await createPost({
         userId: user.id,
         title: title.trim(),
         content: finalContent,
-        mediaUrls: [uploaded.url],
+        mediaUrls: [uploadedVideo.url],
         mediaType: "video",
+        thumbnailUrl,
       });
 
       await queryClient.invalidateQueries({ queryKey: ["video-hub-posts"] });
@@ -158,11 +374,11 @@ export default function VideoUploadScreen() {
       await queryClient.invalidateQueries({ queryKey: ["video-channel-posts"] });
       await queryClient.invalidateQueries({ queryKey: ["pilot-posts"] });
 
-      router.replace(kind === "reel" ? "/video/reels" : "/video");
+      router.replace((isClip ? "/video/reels" : "/video") as never);
     } catch (err) {
       setNotice({
         kind: "error",
-        text: err instanceof Error ? err.message : "Could not publish video.",
+        text: err instanceof Error ? err.message : "Could not publish.",
       });
     } finally {
       setPublishing(false);
@@ -188,109 +404,38 @@ export default function VideoUploadScreen() {
       >
         <View style={{ width: "100%", maxWidth: 620, gap: 16 }}>
           {/* Header */}
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-            }}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              <Pressable
-                onPress={() =>
-                  router.canGoBack() ? router.back() : router.replace("/video")
-                }
-                style={{
-                  width: 38,
-                  height: 38,
-                  borderRadius: 19,
-                  backgroundColor: "#131315",
-                  borderWidth: 1.3,
-                  borderColor: "#2e2c2a",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <ArrowLeft size={18} color="#f5f0e6" />
-              </Pressable>
-              <View>
-                <Text style={{ fontSize: 18, fontWeight: "900", color: "#f5f0e6" }}>
-                  {kind === "reel" ? "Upload Short" : "Upload Video"}
-                </Text>
-                <Svg width={68} height={6} viewBox="0 0 68 6">
-                  <Path
-                    d="M1 3 Q9 0 17 3 T34 3 T51 3 T67 3"
-                    fill="none"
-                    stroke="#fa8231"
-                    strokeWidth={2}
-                    strokeLinecap="round"
-                  />
-                </Svg>
-              </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <Pressable
+              onPress={() =>
+                router.canGoBack() ? router.back() : router.replace("/video" as never)
+              }
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 19,
+                backgroundColor: "#131315",
+                borderWidth: 1.3,
+                borderColor: "#2e2c2a",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <ArrowLeft size={18} color="#f5f0e6" />
+            </Pressable>
+            <View>
+              <Text style={{ fontSize: 18, fontWeight: "900", color: "#f5f0e6" }}>
+                {isClip ? "Upload Clip" : "Upload Video"}
+              </Text>
+              <Svg width={68} height={6} viewBox="0 0 68 6">
+                <Path
+                  d="M1 3 Q9 0 17 3 T34 3 T51 3 T67 3"
+                  fill="none"
+                  stroke="#fa8231"
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                />
+              </Svg>
             </View>
-          </View>
-
-          {/* Format Toggle */}
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            <Pressable
-              onPress={() => setKind("video")}
-              style={{
-                flex: 1,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 6,
-                borderRadius: 999,
-                paddingVertical: 10,
-                backgroundColor:
-                  kind === "video" ? "rgba(250,130,49,0.16)" : "#131315",
-                borderWidth: 1.2,
-                borderColor: kind === "video" ? "#fa8231" : "#2e2c2a",
-              }}
-            >
-              <Film size={15} color={kind === "video" ? "#fa8231" : "#9e9890"} />
-              <Text
-                style={{
-                  fontSize: 13,
-                  fontWeight: "800",
-                  color: kind === "video" ? "#fa8231" : "#f5f0e6",
-                }}
-              >
-                Video
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => setKind("reel")}
-              style={{
-                flex: 1,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 6,
-                borderRadius: 999,
-                paddingVertical: 10,
-                backgroundColor:
-                  kind === "reel" ? "rgba(200,163,75,0.16)" : "#131315",
-                borderWidth: 1.2,
-                borderColor: kind === "reel" ? "#c8a34b" : "#2e2c2a",
-              }}
-            >
-              <Zap
-                size={15}
-                color={kind === "reel" ? "#c8a34b" : "#9e9890"}
-                fill={kind === "reel" ? "#c8a34b" : "none"}
-              />
-              <Text
-                style={{
-                  fontSize: 13,
-                  fontWeight: "800",
-                  color: kind === "reel" ? "#c8a34b" : "#f5f0e6",
-                }}
-              >
-                Shorts / Reel
-              </Text>
-            </Pressable>
           </View>
 
           {notice ? (
@@ -337,7 +482,7 @@ export default function VideoUploadScreen() {
                 borderColor: "#2e2c2a",
                 backgroundColor: "#131315",
                 padding: 16,
-                gap: 14,
+                gap: 15,
                 position: "relative",
               }}
             >
@@ -360,7 +505,7 @@ export default function VideoUploadScreen() {
                       playsInline: true,
                       style: {
                         width: "100%",
-                        maxHeight: kind === "reel" ? 360 : 280,
+                        maxHeight: isClip ? 360 : 280,
                         objectFit: "contain",
                         display: "block",
                         backgroundColor: "#000000",
@@ -375,7 +520,7 @@ export default function VideoUploadScreen() {
                       }}
                     >
                       <Text style={{ color: "#f5f0e6", fontWeight: "700" }}>
-                        Video selected
+                        {isClip ? "Clip selected" : "Video selected"}
                       </Text>
                     </View>
                   )}
@@ -383,6 +528,9 @@ export default function VideoUploadScreen() {
                     onPress={() => {
                       setVideoUri(null);
                       setVideoFile(undefined);
+                      setAutoThumbs([]);
+                      setCustomThumb(null);
+                      setSelectedThumbId(null);
                     }}
                     style={{
                       position: "absolute",
@@ -419,7 +567,7 @@ export default function VideoUploadScreen() {
                 >
                   <Upload size={26} color="#fa8231" />
                   <Text style={{ fontSize: 14, fontWeight: "800", color: "#f5f0e6" }}>
-                    Select {kind === "reel" ? "short video" : "video"}
+                    Select {isClip ? "clip" : "video"}
                   </Text>
                 </Pressable>
               )}
@@ -432,11 +580,7 @@ export default function VideoUploadScreen() {
                 <TextInput
                   value={title}
                   onChangeText={setTitle}
-                  placeholder={
-                    kind === "reel"
-                      ? "Catchy title for your short..."
-                      : "Give your video a title..."
-                  }
+                  placeholder={isClip ? "Add a title for your clip..." : "Give your video a title..."}
                   placeholderTextColor="#6e6a64"
                   style={{
                     borderRadius: 14,
@@ -477,40 +621,226 @@ export default function VideoUploadScreen() {
                 />
               </View>
 
-              {/* Category pills */}
-              <View style={{ gap: 6 }}>
-                <Text style={{ fontSize: 12, fontWeight: "700", color: "#b8b2a8" }}>
-                  Category
-                </Text>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
-                  {CATEGORIES.map((cat) => {
-                    const active = category === cat;
-                    return (
+              {/* Hashtags (max 7) */}
+              <View style={{ gap: 8 }}>
+                <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                  <Text style={{ fontSize: 12, fontWeight: "700", color: "#b8b2a8" }}>
+                    Hashtags
+                  </Text>
+                  <Text style={{ fontSize: 11.5, fontWeight: "700", color: hashtags.length >= MAX_HASHTAGS ? "#fa8231" : "#9e9890" }}>
+                    {hashtags.length} / {MAX_HASHTAGS}
+                  </Text>
+                </View>
+
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    borderRadius: 14,
+                    borderWidth: 1.2,
+                    borderColor: "#2e2c2a",
+                    backgroundColor: "#0a0a0b",
+                    paddingHorizontal: 12,
+                    gap: 6,
+                    opacity: hashtags.length >= MAX_HASHTAGS ? 0.55 : 1,
+                  }}
+                >
+                  <Hash size={14} color="#fa8231" />
+                  <TextInput
+                    value={tagInput}
+                    editable={hashtags.length < MAX_HASHTAGS}
+                    onChangeText={(txt) => {
+                      if (txt.endsWith(" ") || txt.endsWith(",")) {
+                        addHashtag(txt);
+                      } else {
+                        setTagInput(txt.replace(/[^a-zA-Z0-9_]/g, ""));
+                      }
+                    }}
+                    onSubmitEditing={() => addHashtag(tagInput)}
+                    placeholder={
+                      hashtags.length >= MAX_HASHTAGS
+                        ? "Max 7 hashtags reached"
+                        : "Add hashtag & press enter"
+                    }
+                    placeholderTextColor="#6e6a64"
+                    autoCapitalize="none"
+                    style={{
+                      flex: 1,
+                      paddingVertical: 9,
+                      fontSize: 13.5,
+                      color: "#f5f0e6",
+                    }}
+                  />
+                  {tagInput.trim().length > 0 ? (
+                    <Pressable
+                      onPress={() => addHashtag(tagInput)}
+                      style={{
+                        borderRadius: 999,
+                        backgroundColor: "rgba(250,130,49,0.2)",
+                        paddingHorizontal: 9,
+                        paddingVertical: 4,
+                      }}
+                    >
+                      <Plus size={14} color="#fa8231" />
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                {hashtags.length > 0 ? (
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
+                    {hashtags.map((tag) => (
                       <Pressable
-                        key={cat}
-                        onPress={() => setCategory(cat)}
+                        key={tag}
+                        onPress={() => removeHashtag(tag)}
                         style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 5,
                           borderRadius: 999,
-                          borderWidth: 1.2,
-                          borderColor: active ? "#fa8231" : "#2e2c2a",
-                          backgroundColor: active ? "#fa8231" : "#0a0a0b",
-                          paddingHorizontal: 13,
-                          paddingVertical: 6,
+                          backgroundColor: "rgba(250,130,49,0.14)",
+                          borderWidth: 1,
+                          borderColor: "rgba(250,130,49,0.45)",
+                          paddingHorizontal: 10,
+                          paddingVertical: 5,
                         }}
                       >
-                        <Text
+                        <Text style={{ fontSize: 12, fontWeight: "700", color: "#fa8231" }}>
+                          #{tag}
+                        </Text>
+                        <X size={12} color="#fa8231" />
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : null}
+              </View>
+
+              {/* Thumbnail Section (YouTube-style: custom upload OR 3 auto frames from video) */}
+              <View style={{ gap: 8 }}>
+                <Text style={{ fontSize: 12, fontWeight: "700", color: "#b8b2a8" }}>
+                  Thumbnail
+                </Text>
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ flexDirection: "row", gap: 10, alignItems: "center" }}
+                >
+                  {/* Custom Upload Tile */}
+                  <Pressable
+                    onPress={() => void handlePickCustomThumbnail()}
+                    style={{
+                      width: 118,
+                      height: 70,
+                      borderRadius: 12,
+                      borderWidth: 1.5,
+                      borderStyle: customThumb ? "solid" : "dashed",
+                      borderColor:
+                        selectedThumbId === "custom"
+                          ? "#fa8231"
+                          : "rgba(200,163,75,0.5)",
+                      backgroundColor: "#0a0a0b",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      overflow: "hidden",
+                      position: "relative",
+                      gap: 4,
+                    }}
+                  >
+                    {customThumb ? (
+                      <>
+                        <Image
+                          source={{ uri: customThumb.uri }}
+                          style={{ width: 118, height: 70 }}
+                          resizeMode="cover"
+                        />
+                        {selectedThumbId === "custom" ? (
+                          <View
+                            style={{
+                              position: "absolute",
+                              top: 4,
+                              right: 4,
+                              width: 20,
+                              height: 20,
+                              borderRadius: 10,
+                              backgroundColor: "#fa8231",
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <Check size={12} color="#ffffff" strokeWidth={3} />
+                          </View>
+                        ) : null}
+                      </>
+                    ) : (
+                      <>
+                        <ImageIcon size={18} color="#c8a34b" />
+                        <Text style={{ fontSize: 11, fontWeight: "700", color: "#e8dec8" }}>
+                          Upload
+                        </Text>
+                      </>
+                    )}
+                  </Pressable>
+
+                  {/* Auto-generated frames from the uploaded video */}
+                  {extractingThumbs ? (
+                    <View
+                      style={{
+                        width: 118,
+                        height: 70,
+                        borderRadius: 12,
+                        backgroundColor: "#0a0a0b",
+                        borderWidth: 1,
+                        borderColor: "#2e2c2a",
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <Text style={{ fontSize: 11, color: "#9e9890" }}>Loading...</Text>
+                    </View>
+                  ) : (
+                    autoThumbs.map((frame) => {
+                      const active = selectedThumbId === frame.id;
+                      return (
+                        <Pressable
+                          key={frame.id}
+                          onPress={() => setSelectedThumbId(frame.id)}
                           style={{
-                            fontSize: 12,
-                            fontWeight: active ? "800" : "600",
-                            color: active ? "#ffffff" : "#e8dec8",
+                            width: 118,
+                            height: 70,
+                            borderRadius: 12,
+                            overflow: "hidden",
+                            borderWidth: active ? 2 : 1,
+                            borderColor: active ? "#fa8231" : "#2e2c2a",
+                            position: "relative",
                           }}
                         >
-                          {cat}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
+                          <Image
+                            source={{ uri: frame.uri }}
+                            style={{ width: 118, height: 70 }}
+                            resizeMode="cover"
+                          />
+                          {active ? (
+                            <View
+                              style={{
+                                position: "absolute",
+                                top: 4,
+                                right: 4,
+                                width: 20,
+                                height: 20,
+                                borderRadius: 10,
+                                backgroundColor: "#fa8231",
+                                alignItems: "center",
+                                justifyContent: "center",
+                              }}
+                            >
+                              <Check size={12} color="#ffffff" strokeWidth={3} />
+                            </View>
+                          ) : null}
+                        </Pressable>
+                      );
+                    })
+                  )}
+                </ScrollView>
               </View>
 
               {/* Publish button */}
@@ -532,8 +862,8 @@ export default function VideoUploadScreen() {
                 <Text style={{ fontSize: 14, fontWeight: "800", color: "#ffffff" }}>
                   {publishing
                     ? "Publishing..."
-                    : kind === "reel"
-                      ? "Publish Short ✦"
+                    : isClip
+                      ? "Publish Clip ✦"
                       : "Publish Video ✦"}
                 </Text>
               </Pressable>

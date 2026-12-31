@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -10,7 +11,7 @@ import {
 } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { ArrowLeft, Film, Play, Zap } from "lucide-react-native";
+import { ArrowLeft, Clapperboard, Film, Play } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Circle, Path } from "react-native-svg";
 import { VideoBottomNav } from "@/components/video/VideoBottomNav";
@@ -37,7 +38,6 @@ type VideoPostRow = {
  * Long-form widescreen videos on top + vertical 9:16 Quick Clips/Reels shelf below.
  */
 export default function VideoHomeScreen() {
-  const [category, setCategory] = useState<string>("All");
   const { width } = useWindowDimensions();
   const numCols = width >= 960 ? 3 : width >= 620 ? 2 : 1;
 
@@ -95,12 +95,10 @@ export default function VideoHomeScreen() {
 
   const isReel = (v: VideoPostRow) => /#shorts?\b|#reels?\b/i.test(v.content);
 
-  const filteredVideos = useMemo(() => {
-    const longs = allVideos.filter((v) => !isReel(v));
-    if (category === "All") return longs;
-    const re = new RegExp(`#${category.toLowerCase()}\\b`, "i");
-    return longs.filter((v) => re.test(v.content));
-  }, [allVideos, category]);
+  const filteredVideos = useMemo(
+    () => allVideos.filter((v) => !isReel(v)),
+    [allVideos]
+  );
 
   const quickReels = useMemo(
     () => allVideos.filter((v) => isReel(v)).slice(0, 10),
@@ -207,44 +205,6 @@ export default function VideoHomeScreen() {
             </View>
           </View>
 
-          {/* Category Filter Pills */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ flexDirection: "row", gap: 8, paddingVertical: 2 }}
-          >
-            {CATEGORIES.map((cat) => {
-              const active = category === cat;
-              return (
-                <Pressable
-                  key={cat}
-                  onPress={() => setCategory(cat)}
-                  style={({ pressed }) => [
-                    {
-                      borderRadius: 999,
-                      borderWidth: 1.2,
-                      borderColor: active ? "#fa8231" : "#2e2c2a",
-                      backgroundColor: active ? "#fa8231" : "#131315",
-                      paddingHorizontal: 15,
-                      paddingVertical: 7,
-                    },
-                    pressed && { opacity: 0.8 },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      fontSize: 12.5,
-                      fontWeight: active ? "800" : "600",
-                      color: active ? "#ffffff" : "#e8dec8",
-                    }}
-                  >
-                    {cat}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-
           {/* Widescreen Videos Shelf */}
           <View style={{ gap: 12 }}>
             {loadingVideos ? (
@@ -326,7 +286,13 @@ export default function VideoHomeScreen() {
                           justifyContent: "center",
                         }}
                       >
-                        {mediaUrl && Platform.OS === "web" ? (
+                        {vid.thumbnail_url ? (
+                          <Image
+                            source={{ uri: vid.thumbnail_url }}
+                            style={{ width: "100%", height: "100%" }}
+                            resizeMode="cover"
+                          />
+                        ) : mediaUrl && Platform.OS === "web" ? (
                           React.createElement("video", {
                             src: mediaUrl,
                             muted: true,
@@ -392,7 +358,7 @@ export default function VideoHomeScreen() {
             }}
           />
 
-          {/* Vertical 9:16 Quick Reels / Shorts Shelf */}
+          {/* Vertical 9:16 Clips Shelf */}
           <View style={{ gap: 12 }}>
             <View
               style={{
@@ -402,13 +368,13 @@ export default function VideoHomeScreen() {
               }}
             >
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <Zap size={16} color="#c8a34b" fill="#c8a34b" />
+                <Clapperboard size={16} color="#c8a34b" />
                 <Text style={{ fontSize: 16, fontWeight: "900", color: "#f5f0e6" }}>
-                  Reels &amp; Shorts
+                  Clips
                 </Text>
               </View>
 
-              <Pressable onPress={() => router.replace("/video/reels")}>
+              <Pressable onPress={() => router.replace("/video/reels" as never)}>
                 <Text style={{ fontSize: 12.5, fontWeight: "700", color: "#fa8231" }}>
                   See all →
                 </Text>
@@ -418,7 +384,7 @@ export default function VideoHomeScreen() {
             {quickReels.length === 0 ? (
               <Pressable
                 onPress={() =>
-                  router.push({ pathname: "/video/upload", params: { kind: "reel" } })
+                  router.push({ pathname: "/video/upload" as never, params: { kind: "clip" } } as never)
                 }
                 style={{
                   borderRadius: 18,
@@ -433,10 +399,10 @@ export default function VideoHomeScreen() {
                 }}
               >
                 <Text style={{ fontSize: 13.5, fontWeight: "700", color: "#e8dec8" }}>
-                  No Reels yet
+                  No Clips yet
                 </Text>
                 <Text style={{ fontSize: 12, color: "#9e9890" }}>
-                  Tap + below to upload your first short.
+                  Tap + below to upload your first clip.
                 </Text>
               </Pressable>
             ) : (
@@ -450,7 +416,7 @@ export default function VideoHomeScreen() {
                   return (
                     <Pressable
                       key={reel.id}
-                      onPress={() => router.replace("/video/reels")}
+                      onPress={() => router.replace("/video/reels" as never)}
                       style={({ pressed }) => [
                         {
                           width: 158,
@@ -466,7 +432,13 @@ export default function VideoHomeScreen() {
                         pressed && { opacity: 0.85 },
                       ]}
                     >
-                      {mediaUrl && Platform.OS === "web" ? (
+                      {reel.thumbnail_url ? (
+                        <Image
+                          source={{ uri: reel.thumbnail_url }}
+                          style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+                          resizeMode="cover"
+                        />
+                      ) : mediaUrl && Platform.OS === "web" ? (
                         React.createElement("video", {
                           src: mediaUrl,
                           muted: true,
@@ -493,7 +465,7 @@ export default function VideoHomeScreen() {
                           numberOfLines={2}
                           style={{ fontSize: 12, fontWeight: "800", color: "#ffffff" }}
                         >
-                          {reel.title || "Untitled reel"}
+                          {reel.title || "Untitled clip"}
                         </Text>
                         <Text style={{ fontSize: 10.5, fontWeight: "700", color: "#c8a34b" }}>
                           {formatViewCount(reel.view_count ?? 0)} views
@@ -508,7 +480,7 @@ export default function VideoHomeScreen() {
         </View>
       </ScrollView>
 
-      <VideoBottomNav active="home" />
+      <VideoBottomNav active="videos" />
     </SafeAreaView>
   );
 }
