@@ -19,17 +19,17 @@ import {
   Clapperboard,
   Flame,
   Lightbulb,
-  LogIn,
   MessageCircle,
   NotebookPen,
-  PenSquare,
   Radio,
   RefreshCw,
   Settings,
   Trophy,
+  User as UserIcon,
   Users,
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import Svg, { Circle, Path } from "react-native-svg";
 import { PostCard } from "@/components/feed/PostCard";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
@@ -175,58 +175,141 @@ export default function FeedScreen() {
       edges={["top", "left", "right"]}
       className="flex-1 bg-background dark:bg-background-dark"
     >
-      {/* Top Header */}
-      <View className="flex-row items-center justify-between border-b border-border dark:border-border-dark px-4 py-3">
-        <View className="flex-row items-center gap-2">
-          <Text className="text-xl font-bold text-foreground dark:text-foreground-dark">
-            Post<Text className="text-primary">rama</Text>
+      {/* Top Header — Doodled Zine (no Feed badge, no top-right Post button) */}
+      <View
+        className="flex-row items-center justify-between px-4 py-3"
+        style={{
+          borderBottomWidth: 1,
+          borderStyle: "dashed",
+          borderBottomColor: "#2e2c2a",
+        }}
+      >
+        <View>
+          <Text
+            className="text-[22px] font-extrabold tracking-tight"
+            style={{ color: "#f5f0e6" }}
+          >
+            Post<Text style={{ color: "#fa8231" }}>rama</Text>
           </Text>
-          <View className="rounded-full bg-primary/15 px-2.5 py-0.5">
-            <Text className="text-[11px] font-bold text-primary">Feed</Text>
+          <Svg width={96} height={8} viewBox="0 0 96 8" style={{ marginTop: -2 }}>
+            <Path
+              d="M2 5 Q28 1 52 5 T94 3"
+              fill="none"
+              stroke="#fa8231"
+              strokeWidth={2.4}
+              strokeLinecap="round"
+            />
+          </Svg>
+        </View>
+
+        {/* Round User Profile Icon wrapped in hand-drawn orange/gold scribble ring */}
+        <Pressable
+          onPress={() =>
+            router.push(isAuthenticated ? "/(tabs)/profile" : "/auth")
+          }
+          accessibilityRole="button"
+          accessibilityLabel={isAuthenticated ? "Open profile" : "Sign in"}
+          style={({ pressed }) => [
+            {
+              width: 44,
+              height: 44,
+              alignItems: "center",
+              justifyContent: "center",
+            },
+            pressed && { opacity: 0.78 },
+          ]}
+        >
+          <Svg
+            viewBox="0 0 48 48"
+            width={44}
+            height={44}
+            style={{ position: "absolute", top: 0, left: 0 }}
+          >
+            <Path
+              d="M24 3 C37 2 45 12 44 25 C43 37 33 46 21 44 C9 42 3 32 5 20 C7 8 15 4 27 5"
+              fill="none"
+              stroke="#fa8231"
+              strokeWidth={1.9}
+              strokeLinecap="round"
+            />
+            <Path
+              d="M20 5 C34 4 44 14 42 27 C40 39 29 45 18 42"
+              fill="none"
+              stroke="#c8a34b"
+              strokeWidth={1.2}
+              strokeDasharray="5 3"
+              strokeLinecap="round"
+              opacity={0.85}
+            />
+          </Svg>
+          <View
+            style={{
+              width: 32,
+              height: 32,
+              borderRadius: 16,
+              backgroundColor: "#161618",
+              borderWidth: 1,
+              borderColor: "#2e2c2a",
+              alignItems: "center",
+              justifyContent: "center",
+              overflow: "hidden",
+            }}
+          >
+            {isAuthenticated && user?.profile?.avatar_url ? (
+              <Avatar
+                size="sm"
+                src={user.profile.avatar_url}
+                fallback={user.profile.display_name ?? "U"}
+              />
+            ) : (
+              <UserIcon size={17} color="#f5f0e6" strokeWidth={2} />
+            )}
           </View>
-        </View>
-
-        <View className="flex-row items-center gap-2">
-          {!isAuthenticated ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onPress={() => router.push("/auth")}
-            >
-              <LogIn size={14} color="#fa8231" />
-              <Text className="text-xs font-semibold text-primary">Sign In</Text>
-            </Button>
-          ) : null}
-
-          <Button size="sm" onPress={() => router.push("/compose")}>
-            <PenSquare size={14} color="#ffffff" />
-            <Text className="text-xs font-semibold text-white">Post</Text>
-          </Button>
-        </View>
+        </Pressable>
       </View>
 
-      {/* Quick-Nav Icon Strip (Blog, Journal, Live, Clips, etc.) */}
-      <View className="border-b border-border dark:border-border-dark bg-background dark:bg-background-dark">
+      {/* Quick-Nav Tactile Zine Icon Strip */}
+      <View className="bg-background-dark">
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{
             paddingHorizontal: 12,
-            paddingVertical: 10,
-            gap: 8,
+            paddingVertical: 11,
+            gap: 9,
             alignItems: "center",
           }}
         >
-          {QUICK_NAV_ITEMS.map(({ label, route, Icon, color }) => (
+          {QUICK_NAV_ITEMS.map(({ label, route, Icon, color }, idx) => (
             <Pressable
               key={route}
               onPress={() => router.push(route as "/blog")}
-              className="flex-row items-center gap-1.5 rounded-full border border-border dark:border-border-dark bg-card dark:bg-card-dark px-3 py-1.5 active:opacity-75"
               accessibilityRole="link"
               accessibilityLabel={label}
+              style={({ pressed }) => [
+                {
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                  borderRadius: 999,
+                  backgroundColor: "#131315",
+                  borderWidth: 1.3,
+                  borderColor: "#2e2c2a",
+                  paddingHorizontal: 12,
+                  paddingVertical: 6.5,
+                  shadowColor: idx < 4 ? color : "#c8a34b",
+                  shadowOffset: { width: 2, height: 2 },
+                  shadowOpacity: idx < 4 ? 0.28 : 0.14,
+                  shadowRadius: 0,
+                },
+                pressed && { opacity: 0.78 },
+              ]}
             >
               <Icon size={14} color={color} />
-              <Text className="text-xs font-semibold text-foreground dark:text-foreground-dark">
+              <Text
+                className="text-xs font-semibold"
+                style={{ color: "#f5f0e6" }}
+              >
                 {label}
               </Text>
             </Pressable>
@@ -234,8 +317,8 @@ export default function FeedScreen() {
         </ScrollView>
       </View>
 
-      {/* Feed Tabs */}
-      <View className="flex-row border-b border-border dark:border-border-dark bg-background dark:bg-background-dark">
+      {/* Feed Tabs with hand-drawn wavy orange underline */}
+      <View className="flex-row bg-background-dark px-2 pt-1 pb-2">
         {(
           [
             { id: "all", label: "For You" },
@@ -248,24 +331,31 @@ export default function FeedScreen() {
             <Pressable
               key={tab.id}
               onPress={() => setActiveTab(tab.id)}
-              className="flex-1 items-center py-3"
+              className="flex-1 items-center py-2"
             >
               <Text
-                className={cn(
-                  "text-sm",
-                  active
-                    ? "font-bold text-primary"
-                    : "font-medium text-muted-foreground dark:text-muted-foreground-dark"
-                )}
+                className="text-[13px]"
+                style={{
+                  color: active ? "#fa8231" : "#9e9890",
+                  fontWeight: active ? "700" : "600",
+                }}
               >
                 {tab.label}
               </Text>
-              <View
-                className={cn(
-                  "mt-1.5 h-0.5 w-12 rounded-full",
-                  active ? "bg-primary" : "bg-transparent"
-                )}
-              />
+              <Svg
+                width={52}
+                height={6}
+                viewBox="0 0 52 6"
+                style={{ marginTop: 4, opacity: active ? 1 : 0 }}
+              >
+                <Path
+                  d="M1 3 Q7 0 13 3 T25 3 T37 3 T51 3"
+                  fill="none"
+                  stroke="#fa8231"
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                />
+              </Svg>
             </Pressable>
           );
         })}
@@ -330,33 +420,139 @@ export default function FeedScreen() {
               ) : null}
 
               {isAuthenticated ? (
-                <Pressable
-                  onPress={() => router.push("/compose")}
-                  className="flex-row items-center gap-3 border-b border-border dark:border-border-dark px-4 py-3 active:opacity-80"
+                <View
+                  style={{
+                    width: "100%",
+                    maxWidth: 620,
+                    alignSelf: "center",
+                    paddingHorizontal: 16,
+                    paddingTop: 10,
+                    paddingBottom: 14,
+                  }}
                 >
-                  <Avatar
-                    size="sm"
-                    src={user?.profile?.avatar_url}
-                    fallback={user?.profile?.display_name ?? "U"}
-                  />
-                  <Text className="flex-1 text-sm text-muted-foreground dark:text-muted-foreground-dark">
-                    What's on your mind?
-                  </Text>
-                  <View className="rounded-full bg-primary/15 px-3 py-1">
-                    <Text className="text-xs font-semibold text-primary">
-                      Post
-                    </Text>
+                  <View style={{ position: "relative" }}>
+                    {/* Gold hard-offset zine shadow */}
+                    <View
+                      pointerEvents="none"
+                      style={{
+                        position: "absolute",
+                        top: 4,
+                        left: 4,
+                        right: -4,
+                        bottom: -4,
+                        borderRadius: 18,
+                        borderWidth: 1,
+                        borderColor: "rgba(200,163,75,0.38)",
+                        backgroundColor: "rgba(200,163,75,0.08)",
+                      }}
+                    />
+                    <Pressable
+                      onPress={() => router.push("/compose")}
+                      style={({ pressed }) => [
+                        {
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 12,
+                          borderRadius: 18,
+                          borderWidth: 1.4,
+                          borderColor: "#2e2c2a",
+                          backgroundColor: "#131315",
+                          paddingHorizontal: 14,
+                          paddingVertical: 12,
+                        },
+                        pressed && { opacity: 0.85 },
+                      ]}
+                    >
+                      <Avatar
+                        size="sm"
+                        src={user?.profile?.avatar_url}
+                        fallback={user?.profile?.display_name ?? "U"}
+                      />
+                      <Text
+                        className="flex-1 text-[13px]"
+                        style={{ color: "#8f8a84" }}
+                      >
+                        What's on your mind?
+                      </Text>
+                      <Text
+                        style={{
+                          color: "#c8a34b",
+                          fontSize: 13,
+                          fontWeight: "700",
+                        }}
+                      >
+                        ✦
+                      </Text>
+                      <View
+                        style={{
+                          borderRadius: 999,
+                          backgroundColor: "#fa8231",
+                          paddingHorizontal: 14,
+                          paddingVertical: 6,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: "#ffffff",
+                            fontSize: 12,
+                            fontWeight: "700",
+                          }}
+                        >
+                          Post
+                        </Text>
+                      </View>
+                    </Pressable>
                   </View>
-                </Pressable>
+                </View>
               ) : null}
             </View>
           }
           ListEmptyComponent={
-            <View className="items-center px-6 py-16 gap-2">
-              <Text className="text-base font-semibold text-foreground dark:text-foreground-dark">
+            <View
+              className="items-center px-6 py-16 gap-2"
+              style={{ position: "relative" }}
+            >
+              <Svg
+                width={260}
+                height={110}
+                viewBox="0 0 260 110"
+                style={{ position: "absolute", top: 18, opacity: 0.25 }}
+                pointerEvents="none"
+              >
+                <Path
+                  d="M28 40 l3 6 6 3 -6 3 -3 6 -3 -6 -6 -3 6 -3z"
+                  fill="#c8a34b"
+                />
+                <Path
+                  d="M232 26 l2.5 5 5 2.5 -5 2.5 -2.5 5 -2.5 -5 -5 -2.5 5 -2.5z"
+                  fill="#fa8231"
+                />
+                <Circle
+                  cx={210}
+                  cy={84}
+                  r={4.5}
+                  fill="none"
+                  stroke="#fa8231"
+                  strokeWidth={1.4}
+                />
+                <Path
+                  d="M16 86 q12 -10 24 0 t24 0"
+                  fill="none"
+                  stroke="#e8dec8"
+                  strokeWidth={1.3}
+                  strokeLinecap="round"
+                />
+              </Svg>
+              <Text
+                className="text-base font-bold"
+                style={{ color: "#f5f0e6" }}
+              >
                 No posts here yet
               </Text>
-              <Text className="text-center text-sm text-muted-foreground dark:text-muted-foreground-dark">
+              <Text
+                className="text-center text-sm"
+                style={{ color: "#9e9890" }}
+              >
                 {activeTab === "following" && !isAuthenticated
                   ? "Sign in to see posts from creators you follow."
                   : "Follow more creators or publish a new post."}
