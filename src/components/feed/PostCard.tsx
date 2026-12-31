@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Alert, Image, Pressable, Share, Text, View } from "react-native";
+import { Alert, Image, Platform, Pressable, Share, Text, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Flag,
@@ -286,26 +286,44 @@ export function PostCard({
             {/* Media preview */}
             {mediaUrl ? (
               isVideo ? (
-                <Pressable
-                  onPress={() =>
-                    Alert.alert(
-                      "Video playback",
-                      "Native video player (expo-video) is scheduled for the Clips/Media phase."
-                    )
-                  }
-                  className="mt-3 aspect-video w-full items-center justify-center overflow-hidden rounded-2xl bg-black border border-border dark:border-border-dark"
-                >
-                  {post.thumbnail_url ? (
-                    <Image
-                      source={{ uri: post.thumbnail_url }}
-                      className="h-full w-full"
-                      resizeMode="cover"
-                    />
-                  ) : null}
-                  <View className="absolute h-14 w-14 items-center justify-center rounded-full bg-black/65">
-                    <Play size={26} color="#ffffff" fill="#ffffff" />
+                Platform.OS === "web" ? (
+                  <View className="mt-3 w-full overflow-hidden rounded-2xl bg-black border border-border dark:border-border-dark">
+                    {React.createElement("video", {
+                      src: mediaUrl,
+                      controls: true,
+                      playsInline: true,
+                      preload: "metadata",
+                      poster: post.thumbnail_url ?? undefined,
+                      style: {
+                        width: "100%",
+                        maxHeight: 420,
+                        display: "block",
+                        backgroundColor: "#000000",
+                      },
+                    })}
                   </View>
-                </Pressable>
+                ) : (
+                  <Pressable
+                    onPress={() =>
+                      Alert.alert(
+                        "Video playback",
+                        "Native video player (expo-video) is scheduled for the Clips/Media phase."
+                      )
+                    }
+                    className="mt-3 aspect-video w-full items-center justify-center overflow-hidden rounded-2xl bg-black border border-border dark:border-border-dark"
+                  >
+                    {post.thumbnail_url ? (
+                      <Image
+                        source={{ uri: post.thumbnail_url }}
+                        className="h-full w-full"
+                        resizeMode="cover"
+                      />
+                    ) : null}
+                    <View className="absolute h-14 w-14 items-center justify-center rounded-full bg-black/65">
+                      <Play size={26} color="#ffffff" fill="#ffffff" />
+                    </View>
+                  </Pressable>
+                )
               ) : (
                 <Image
                   source={{ uri: mediaUrl }}

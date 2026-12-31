@@ -6,6 +6,8 @@ const HERO_IMAGE_MAX_WIDTH = 960; // max 960px wide (~60-130 KB)
 export const MAX_HERO_VIDEO_SECONDS = 5.5; // slight grace over 5s
 export const MAX_TRIMMABLE_VIDEO_SECONDS = 60.5; // up to 1 minute -> offer 5s trimmer
 export const MAX_AVATAR_BUCKET_BYTES = 3 * 1024 * 1024; // matches Postgres bucket limit (3 MB)
+export const MAX_POST_MEDIA_BYTES = 10 * 1024 * 1024; // matches Postgres `post-media` bucket limit (10 MB)
+const POST_IMAGE_MAX_WIDTH = 1280;
 
 function requireClient() {
   if (!supabase) throw new Error("SUPABASE_NOT_CONFIGURED");
@@ -204,6 +206,78 @@ export async function clearProfileHeroMedia(userId: string): Promise<void> {
     .update({ hero_video_url: null, hero_image_url: null })
     .eq("id", userId);
   if (error) throw error;
+}
+
+/**
+ * Uploads compressed image (max 1280px JPEG q0.78) or validated video (<= 10 MB)
+ * to the `post-media` Supabase Storage bucket and returns its public URL.
+ */
+export async function uploadPostMedia(
+  userId: string,
+  source: { file?: Blob; uri: string; kind: "image" | "video"; mimeType?: string }
+): Promise<{ url: string; mediaType: "image" | "video" }> {
+  const client = requireClient();
+
+  if (source.kind === "image") {
+    let blob: Blob;
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      blob = await compressImageToJpegBlob(source.uri, POST_IMAGE_MAX_WIDTH, 0.78);
+    } else if (source.file) {
+      blob = source.file;
+    } else {
+      const resp = await fetch(source.uri);
+      blob = await resp.blob();
+    }
+
+    if (blob.size > MAX_POST_MEDIA_BYTES) {
+      throw new Error("Image is still larger than 10 MB after compression. Try a smaller photo.");
+    }
+
+    const path = `${userId}/post-${Date.now()}.jpg`;
+    const { error } = await client.storage
+      .from("post-media")
+      .upload(path, blob, {
+        contentType: "image/jpeg",
+        upsert: false,
+        cacheControl: "31536000",
+      });
+    if (error) throw error;
+
+    const { data } = client.storage.from("post-media").getPublicUrl(path);
+    return { url: data.publicUrl, mediaType: "image" };
+  }
+
+  // Video upload: validate against 10 MB Postgres `post-media` bucket limit
+  let videoBlob: Blob;
+  if (source.file) {
+    videoBlob = source.file;
+  } else {
+    const resp = await fetch(source.uri);
+    videoBlob = await resp.blob();
+  }
+
+  if (videoBlob.size > MAX_POST_MEDIA_BYTES) {
+    const mb = (videoBlob.size / (1024 * 1024)).toFixed(1);
+    throw new Error(`That video is ${mb} MB. Max allowed for posts is 10 MB.`);
+  }
+
+  const rawMime = (source.mimeType || videoBlob.type || "video/mp4").toLowerCase();
+  const isWebm = rawMime.startsWith("video/webm");
+  const mime = isWebm ? "video/webm" : "video/mp4";
+  const ext = isWebm ? "webm" : "mp4";
+  const path = `${userId}/post-${Date.now()}.${ext}`;
+
+  const { error } = await client.storage
+    .from("post-media")
+    .upload(path, videoBlob, {
+      contentType: mime,
+      upsert: false,
+      cacheControl: "31536000",
+    });
+  if (error) throw error;
+
+  const { data } = client.storage.from("post-media").getPublicUrl(path);
+  return { url: data.publicUrl, mediaType: "video" };
 }
 
 export async function compressSquareAvatarFromUri(
