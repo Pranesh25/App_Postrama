@@ -24,6 +24,19 @@ export interface LiveChatMessage {
   created_at: string;
 }
 
+export interface LiveStreamGuest {
+  id: string;
+  stream_id: string;
+  user_id: string;
+  is_muted: boolean;
+  is_camera_on: boolean;
+  slot_index: number;
+  joined_at: string;
+  profile: PublicProfile;
+}
+
+export const MAX_LIVE_GUESTS = 3;
+
 function requireClient() {
   if (!supabase) {
     reportConnectionResult("unconfigured", "Supabase is not configured.");
@@ -157,4 +170,118 @@ export async function sendLiveChatMessage(
     content: data.content,
     created_at: data.created_at,
   };
+}
+
+interface RawGuestRow {
+  id: string;
+  stream_id: string;
+  user_id: string;
+  is_muted: boolean;
+  is_camera_on: boolean;
+  slot_index: number;
+  joined_at: string;
+}
+
+export async function fetchLiveGuests(
+  streamId: string
+): Promise<LiveStreamGuest[]> {
+  const client = requireClient();
+  const { data, error } = await (client as any)
+    .from("live_stream_guests")
+    .select("id, stream_id, user_id, is_muted, is_camera_on, slot_index, joined_at")
+    .eq("stream_id", streamId)
+    .order("slot_index", { ascending: true })
+    .order("joined_at", { ascending: true })
+    .limit(MAX_LIVE_GUESTS);
+
+  if (error) throw error;
+  const rows = (data ?? []) as RawGuestRow[];
+  if (rows.length === 0) return [];
+
+  const profiles = await sbGetProfilesByIds(rows.map((r) => r.user_id));
+  return rows.map((r) => ({
+    ...r,
+    profile: profiles[r.user_id] ?? {
+      ...UNKNOWN_HOST,
+      id: r.user_id,
+      username: "guest",
+      display_name: "Guest",
+    },
+  }));
+}
+
+export async function addLiveGuest(
+  streamId: string,
+  userId: string,
+  slotIndex: number
+): Promise<void> {
+  const client = requireClient();
+  const clampedSlot = Math.min(MAX_LIVE_GUESTS, Math.max(1, slotIndex));
+  const { error } = await (client as any)
+    .from("live_stream_guests")
+    .insert({
+      stream_id: streamId,
+      user_id: userId,
+      slot_index: clampedSlot,
+      is_muted: false,
+      is_camera_on: true,
+    });
+  if (error) throw error;
+}
+
+export async function toggleLiveGuestMute(
+  guestId: string,
+  isMuted: boolean
+): Promise<void> {
+  const client = requireClient();
+  const { error } = await (client as any)
+    .from("live_stream_guests")
+    .update({ is_muted: isMuted })
+    .eq("id", guestId);
+  if (error) throw error;
+}
+
+export async function removeLiveGuest(guestId: string): Promise<void> {
+  const client = requireClient();
+  const { error } = await (client as any)
+    .from("live_stream_guests")
+    .delete()
+    .eq("id", guestId);
+  if (error) throw error;
+}
+
+export async function searchCreatorsForLive(
+  query: string,
+  excludeIds: string[]
+): Promise<PublicProfile[]> {
+  const client = requireClient();
+  const trimmed = query.trim().replace(/^@/, "");
+  let req = client
+    .from("public_profiles")
+    .select("id, username, display_name, avatar_url, created_at")
+    .limit(20);
+
+  if (trimmed) {
+    req = req.or(`username.ilike.%${trimmed}%,display_name.ilike.%${trimmed}%`);
+  }
+
+  const { data, error } = await req;
+  if (error) throw error;
+
+  const excluded = new Set(excludeIds.filter(Boolean));
+  return ((data ?? []) as Array<{
+    id: string | null;
+    username: string | null;
+    display_name: string | null;
+    avatar_url: string | null;
+    created_at: string | null;
+  }>)
+    .filter((p) => p.id && !excluded.has(p.id))
+    .map((p) => ({
+      id: p.id as string,
+      username: p.username || "creator",
+      display_name: p.display_name || p.username || "Creator",
+      avatar_url: p.avatar_url ?? null,
+      created_at: p.created_at || new Date(0).toISOString(),
+    }));
 }

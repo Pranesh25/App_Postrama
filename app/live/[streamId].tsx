@@ -20,20 +20,29 @@ import {
   Heart,
   Mic,
   MicOff,
-  Radio,
   Send,
   Share2,
+  UserPlus,
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LiveGuestsModal } from "@/components/live/LiveGuestsModal";
+import { LiveStageGrid } from "@/components/live/LiveStageGrid";
 import { Avatar } from "@/components/ui/Avatar";
 import { ShareVideoModal } from "@/components/video/ShareVideoModal";
 import { SUPABASE_ANON_KEY, SUPABASE_URL, supabase } from "@/integrations/supabase/client";
 import {
+  MAX_LIVE_GUESTS,
+  addLiveGuest,
   fetchLiveChat,
+  fetchLiveGuests,
   fetchLiveStreamById,
+  removeLiveGuest,
   sendLiveChatMessage,
+  toggleLiveGuestMute,
+  type LiveStreamGuest,
 } from "@/lib/data/liveRepository";
 import { toggleFollowUser } from "@/lib/data/postRepository";
+import type { PublicProfile } from "@/lib/data/types";
 import { useAuth } from "@/providers/AuthProvider";
 
 /**
@@ -57,6 +66,8 @@ export default function LiveStreamRoomScreen() {
   const [hearts, setHearts] = useState(0);
   const [sending, setSending] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [guestsModalOpen, setGuestsModalOpen] = useState(false);
+  const [busyGuestUserId, setBusyGuestUserId] = useState<string | null>(null);
   const [ending, setEnding] = useState(false);
   const [isFollowingHost, setIsFollowingHost] = useState(false);
 
@@ -78,6 +89,12 @@ export default function LiveStreamRoomScreen() {
     queryFn: () => fetchLiveChat(streamId || ""),
     enabled: Boolean(streamId),
     refetchInterval: 3500,
+  });
+
+  const { data: guests = [] } = useQuery({
+    queryKey: ["live-guests", streamId],
+    queryFn: () => fetchLiveGuests(streamId || ""),
+    enabled: Boolean(streamId),
   });
 
   const hostId = stream?.host?.id ?? "";
@@ -211,7 +228,7 @@ export default function LiveStreamRoomScreen() {
     });
   };
 
-  // Instant Realtime sync on this stream room so viewers see "Stream Ended" with zero refresh
+  // Instant Realtime sync on this stream room + stage guests so viewers see updates with zero refresh
   useEffect(() => {
     if (!supabase || !streamId) return;
     const channel = supabase
@@ -228,11 +245,77 @@ export default function LiveStreamRoomScreen() {
           void queryClient.invalidateQueries({ queryKey: ["live-stream", streamId] });
         }
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "live_stream_guests",
+          filter: `stream_id=eq.${streamId}`,
+        },
+        () => {
+          void queryClient.invalidateQueries({ queryKey: ["live-guests", streamId] });
+        }
+      )
       .subscribe();
     return () => {
       void supabase?.removeChannel(channel);
     };
   }, [streamId, queryClient]);
+
+  const handleAddGuest = useCallback(
+    async (profile: PublicProfile) => {
+      if (!streamId || !isHost || guests.length >= MAX_LIVE_GUESTS) return;
+      const usedSlots = new Set(guests.map((g) => g.slot_index));
+      const nextSlot = [1, 2, 3].find((s) => !usedSlots.has(s)) ?? guests.length + 1;
+      setBusyGuestUserId(profile.id);
+      try {
+        await addLiveGuest(streamId, profile.id, nextSlot);
+        await queryClient.invalidateQueries({ queryKey: ["live-guests", streamId] });
+      } finally {
+        setBusyGuestUserId(null);
+      }
+    },
+    [streamId, isHost, guests, queryClient]
+  );
+
+  const handleToggleGuestMute = useCallback(
+    async (guest: LiveStreamGuest) => {
+      if (!streamId || !isHost) return;
+      const nextMuted = !guest.is_muted;
+      // Instant optimistic toggle
+      queryClient.setQueryData<LiveStreamGuest[]>(
+        ["live-guests", streamId],
+        (old) =>
+          Array.isArray(old)
+            ? old.map((g) => (g.id === guest.id ? { ...g, is_muted: nextMuted } : g))
+            : old
+      );
+      try {
+        await toggleLiveGuestMute(guest.id, nextMuted);
+      } catch {
+        await queryClient.invalidateQueries({ queryKey: ["live-guests", streamId] });
+      }
+    },
+    [streamId, isHost, queryClient]
+  );
+
+  const handleRemoveGuest = useCallback(
+    async (guest: LiveStreamGuest) => {
+      if (!streamId || !isHost) return;
+      // Instant optimistic removal
+      queryClient.setQueryData<LiveStreamGuest[]>(
+        ["live-guests", streamId],
+        (old) => (Array.isArray(old) ? old.filter((g) => g.id !== guest.id) : old)
+      );
+      try {
+        await removeLiveGuest(guest.id);
+      } catch {
+        await queryClient.invalidateQueries({ queryKey: ["live-guests", streamId] });
+      }
+    },
+    [streamId, isHost, queryClient]
+  );
 
   const handleEndStream = async () => {
     if (!supabase || !streamId || !isHost) return;
@@ -309,51 +392,45 @@ export default function LiveStreamRoomScreen() {
     );
   }
 
-  const renderStageMedia = () =>
-    isHost && stream.is_active && Platform.OS === "web" && !camError ? (
-      React.createElement("video", {
-        ref: videoRef,
-        autoPlay: true,
-        muted: true,
-        playsInline: true,
-        style: {
-          width: "100%",
-          height: "100%",
-          objectFit: "cover",
-          display: "block",
-          transform: "scaleX(-1)",
-        },
-      })
-    ) : (
-      <View style={{ alignItems: "center", gap: 10, padding: 24 }}>
-        <View
-          style={{
-            width: 68,
-            height: 68,
-            borderRadius: 34,
-            backgroundColor: stream.is_active ? "rgba(239,68,68,0.16)" : "#131315",
-            borderWidth: 1.4,
-            borderColor: stream.is_active ? "#ef4444" : "#2e2c2a",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Radio size={30} color={stream.is_active ? "#ef4444" : "#9e9890"} />
-        </View>
-        <Text style={{ fontSize: 15, fontWeight: "800", color: "#f5f0e6" }}>
-          {stream.is_active ? "Live Stage" : "Stream Ended"}
-        </Text>
-        {camError ? (
-          <Text style={{ fontSize: 12, color: "#fca5a5", textAlign: "center" }}>
-            {camError}
-          </Text>
-        ) : null}
-      </View>
-    );
+  const renderStageMedia = () => (
+    <LiveStageGrid
+      host={stream.host}
+      guests={guests}
+      isHost={isHost}
+      isActive={stream.is_active}
+      isDesktop={isDesktop}
+      hostMicOn={micOn}
+      hostCamOn={camOn}
+      camError={camError}
+      videoRef={videoRef}
+      onToggleGuestMute={(guest) => void handleToggleGuestMute(guest)}
+      onRemoveGuest={(guest) => void handleRemoveGuest(guest)}
+      onOpenGuestsModal={() => setGuestsModalOpen(true)}
+    />
+  );
 
   const renderHostControls = () =>
     isHost && stream.is_active ? (
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Pressable
+          onPress={() => setGuestsModalOpen(true)}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+            borderRadius: 999,
+            backgroundColor: guests.length > 0 ? "rgba(250,130,49,0.22)" : "rgba(0,0,0,0.75)",
+            borderWidth: 1,
+            borderColor: guests.length > 0 ? "#fa8231" : "rgba(255,255,255,0.22)",
+            paddingHorizontal: 12,
+            paddingVertical: 8,
+          }}
+        >
+          <UserPlus size={14} color={guests.length > 0 ? "#fa8231" : "#fff"} />
+          <Text style={{ fontSize: 12, fontWeight: "800", color: "#fff" }}>
+            Guests {guests.length}/{MAX_LIVE_GUESTS}
+          </Text>
+        </Pressable>
         <Pressable
           onPress={toggleMic}
           style={{
@@ -592,6 +669,17 @@ export default function LiveStreamRoomScreen() {
           onClose={() => setShareOpen(false)}
           title={stream.title}
           url={`https://postrama.com/live/${streamId}`}
+        />
+
+        <LiveGuestsModal
+          visible={guestsModalOpen}
+          onClose={() => setGuestsModalOpen(false)}
+          hostId={hostId}
+          guests={guests}
+          busyUserId={busyGuestUserId}
+          onAddGuest={(profile) => void handleAddGuest(profile)}
+          onToggleMute={(guest) => void handleToggleGuestMute(guest)}
+          onRemoveGuest={(guest) => void handleRemoveGuest(guest)}
         />
       </SafeAreaView>
     );
@@ -870,6 +958,17 @@ export default function LiveStreamRoomScreen() {
         onClose={() => setShareOpen(false)}
         title={stream.title}
         url={`https://postrama.com/live/${streamId}`}
+      />
+
+      <LiveGuestsModal
+        visible={guestsModalOpen}
+        onClose={() => setGuestsModalOpen(false)}
+        hostId={hostId}
+        guests={guests}
+        busyUserId={busyGuestUserId}
+        onAddGuest={(profile) => void handleAddGuest(profile)}
+        onToggleMute={(guest) => void handleToggleGuestMute(guest)}
+        onRemoveGuest={(guest) => void handleRemoveGuest(guest)}
       />
     </SafeAreaView>
   );
