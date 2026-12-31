@@ -1,0 +1,202 @@
+import React from "react";
+import {
+  InlineLink,
+  LegalBullets,
+  LegalPageShell,
+  LegalParagraph,
+  LegalSection,
+  LegalTitle,
+  MailLink,
+  Strong,
+} from "@/components/legal/LegalPageShell";
+
+export default function PrivacyScreen() {
+  return (
+    <LegalPageShell>
+      <LegalTitle title="Privacy Policy" updated="Last updated: May 2026" />
+
+      <LegalSection title="1. Information We Collect">
+        <LegalParagraph>
+          We collect information you provide directly to us, including:
+        </LegalParagraph>
+        <LegalBullets
+          items={[
+            "Account information (email, username, display name)",
+            "Profile information (bio, avatar, location)",
+            "Content you post (posts, comments, messages)",
+            "Usage data (interactions, preferences)",
+            "Device information (browser type, IP address, operating system)",
+          ]}
+        />
+      </LegalSection>
+
+      <LegalSection title="2. How We Use Your Information">
+        <LegalParagraph>
+          We use the information we collect to:
+        </LegalParagraph>
+        <LegalBullets
+          items={[
+            "Provide, maintain, and improve our services",
+            "Personalize your experience on the platform",
+            "Send you notifications and updates",
+            "Process premium subscriptions, group memberships, and account feature upgrades",
+            "Detect and prevent fraud, abuse, and policy violations",
+            "Comply with legal obligations",
+            "Enforce our Terms & Conditions and Community Guidelines",
+          ]}
+        />
+      </LegalSection>
+
+      <LegalSection title="3. Payment Data">
+        <LegalParagraph>
+          When you purchase premium subscriptions, group memberships, or account
+          feature upgrades, we collect and process the following payment-related
+          information:
+        </LegalParagraph>
+        <LegalBullets
+          items={[
+            <>
+              <Strong>Transaction identifiers</Strong> (order IDs, payment
+              reference numbers)
+            </>,
+            <>
+              <Strong>Transaction amounts</Strong> and currency parameters
+            </>,
+            <>
+              <Strong>Transaction status</Strong> (success, failure, pending)
+            </>,
+            <>
+              <Strong>Distribution preference metrics</Strong> (as verified and
+              provided by you)
+            </>,
+            <>
+              <Strong>Timestamps</Strong> of all processed items
+            </>,
+          ]}
+        />
+        <LegalParagraph>
+          <Strong>Important:</Strong> Postrama does <Strong>not</Strong> directly
+          collect, store, or process your sensitive payment information such as
+          credit/debit card numbers, CVV codes, UPI PINs, net banking passwords,
+          or personal bank credentials. All payment processing is securely handled
+          by our authorized third-party payment gateways — currently{" "}
+          <Strong>PayU</Strong> and <Strong>Razorpay</Strong> — which are fully
+          PCI-DSS compliant and regulated under applicable banking frameworks.
+        </LegalParagraph>
+        <LegalParagraph>
+          Payment data is used solely for the purposes of processing
+          transactions, preventing fraud, resolving disputes, and complying with
+          local financial regulations. We do not sell or share your payment data
+          with any third parties beyond what is structurally necessary to
+          securely process your requests.
+        </LegalParagraph>
+      </LegalSection>
+
+      <LegalSection title="4. Data Sharing & Disclosure">
+        <LegalParagraph>
+          We do not sell your personal information. We may share your
+          information:
+        </LegalParagraph>
+        <LegalBullets
+          items={[
+            "With your consent or at your explicit direction",
+            <>
+              With <Strong>payment processing partners</Strong> (PayU, Razorpay)
+              to facilitate secure transactions
+            </>,
+            "With authorized service providers who assist directly in our platform infrastructure operations",
+            "To comply with legal requirements, court orders, or government requests",
+            "To protect platform rights, user safety, privacy, or property",
+            "In connection with a standard corporate merger, acquisition, or sale of assets",
+            <>
+              With <Strong>law enforcement</Strong> when explicitly required by
+              law or to report unauthorized or illegal activity
+            </>,
+          ]}
+        />
+      </LegalSection>
+
+      <LegalSection title="5. Data Security">
+        <LegalParagraph>
+          We implement appropriate technical and organizational measures to
+          protect your personal data against unauthorized access, alteration,
+          disclosure, or destruction. This includes encryption of data in transit
+          and at rest, secure tokenized authentication mechanisms, and regular
+          platform maintenance audits. However, no method of transmission over
+          the Internet can be guaranteed 100% secure.
+        </LegalParagraph>
+      </LegalSection>
+
+      <LegalSection title="6. Your Rights">
+        <LegalParagraph>
+          Depending on your location, you may have the right to:
+        </LegalParagraph>
+        <LegalBullets
+          items={[
+            "Access your personal data dashboard",
+            "Correct inaccurate data markers",
+            "Delete your profile data",
+            "Object to processing operations",
+            "Export your platform data logs",
+            "Withdraw processing consent",
+          ]}
+        />
+        <LegalParagraph>
+          To exercise any of these platform rights, please contact us at{" "}
+          <MailLink email="support@postrama.com" />.
+        </LegalParagraph>
+      </LegalSection>
+
+      <LegalSection title="7. Cookies">
+        <LegalParagraph>
+          We use cookies and similar browser storage technologies to enhance your
+          experience, analyze usage patterns, and deliver stable session
+          configurations. You can manage cookie preferences directly through your
+          local browser settings.
+        </LegalParagraph>
+      </LegalSection>
+
+      <LegalSection title="8. Children's Privacy">
+        <LegalParagraph>
+          Postrama is not intended for children under 13 years of age. We do not
+          knowingly collect personal information from children under 13. If we
+          become aware of such inadvertent collection, we will delete the
+          information promptly from our records. Advanced premium features and
+          subscription settings are restricted to users 18 years of age and
+          older.
+        </LegalParagraph>
+      </LegalSection>
+
+      <LegalSection title="9. Data Retention">
+        <LegalParagraph>
+          We retain your personal data for as long as your account is active or
+          as needed to provide you platform services. Transaction records are
+          securely retained for a minimum window as required by applicable
+          financial regulations and tax laws. You may request deletion of your
+          account and associated data at any time, subject to legal data
+          retention frameworks.
+        </LegalParagraph>
+      </LegalSection>
+
+      <LegalSection title="10. Changes to This Policy">
+        <LegalParagraph>
+          We may update this Privacy Policy from time to time. We will notify you
+          of any changes by posting the updated Privacy Policy on this page and
+          updating the "Last updated" timeline.
+        </LegalParagraph>
+      </LegalSection>
+
+      <LegalSection title="11. Contact Us">
+        <LegalParagraph>
+          If you have questions about this Privacy Policy, please contact us at{" "}
+          <MailLink email="support@postrama.com" /> or visit our{" "}
+          <InlineLink href="/contact">Contact page</InlineLink>.
+        </LegalParagraph>
+        <LegalParagraph>
+          For privacy-specific grievances, you may also contact our designated
+          Grievance Officer at <MailLink email="grievance@postrama.com" />.
+        </LegalParagraph>
+      </LegalSection>
+    </LegalPageShell>
+  );
+}

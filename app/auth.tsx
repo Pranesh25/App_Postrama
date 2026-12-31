@@ -708,7 +708,30 @@ export default function AuthScreen() {
                 <Text style={styles.guestText}>Browse as guest</Text>
                 <GuestCurvedArrow />
               </Pressable>
-              <Text style={styles.legalText}>Terms · Privacy</Text>
+              <View style={styles.legalLinksRow}>
+                {(
+                  [
+                    { label: "Terms", path: "/terms" },
+                    { label: "Privacy", path: "/privacy" },
+                    { label: "Guidelines", path: "/guidelines" },
+                    { label: "About", path: "/about" },
+                    { label: "Contact", path: "/contact" },
+                  ] as const
+                ).map((item, idx, arr) => (
+                  <React.Fragment key={item.path}>
+                    <Pressable
+                      onPress={() => router.push(item.path)}
+                      accessibilityRole="link"
+                      style={({ pressed }) => pressed && { opacity: 0.7 }}
+                    >
+                      <Text style={styles.legalLinkText}>{item.label}</Text>
+                    </Pressable>
+                    {idx < arr.length - 1 ? (
+                      <Text style={styles.legalText}>·</Text>
+                    ) : null}
+                  </React.Fragment>
+                ))}
+              </View>
             </View>
           </View>
         </ScrollView>
@@ -1100,6 +1123,21 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: "#6b6660",
     letterSpacing: 0.4,
+  },
+  legalLinksRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 6,
+    paddingBottom: 14,
+  },
+  legalLinkText: {
+    fontSize: 12.5,
+    color: "#9e9890",
+    fontWeight: "600",
+    textDecorationLine: "underline",
   },
   modalBackdrop: {
     flex: 1,

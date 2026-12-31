@@ -3,7 +3,7 @@ import React, { useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { router, Stack, useRootNavigationState, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useColorScheme, View } from "react-native";
+import { Platform, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { SplashScreen } from "@/components/SplashScreen";
 import { AuthProvider, useAuth } from "@/providers/AuthProvider";
@@ -19,7 +19,47 @@ const queryClient = new QueryClient({
   },
 });
 
-const PUBLIC_SEGMENTS = new Set(["auth", "reset-password"]);
+const PUBLIC_SEGMENTS = new Set([
+  "auth",
+  "reset-password",
+  "terms",
+  "privacy",
+  "guidelines",
+  "about",
+  "contact",
+]);
+
+const SPLASH_SESSION_KEY = "postrama_splash_shown_v1";
+
+function shouldSkipSplashOnWeb(): boolean {
+  if (Platform.OS !== "web" || typeof window === "undefined") return false;
+  const path = window.location.pathname.toLowerCase();
+  if (
+    path.startsWith("/auth/callback") ||
+    path.startsWith("/reset-password") ||
+    path.startsWith("/terms") ||
+    path.startsWith("/privacy") ||
+    path.startsWith("/guidelines") ||
+    path.startsWith("/about") ||
+    path.startsWith("/contact")
+  ) {
+    return true;
+  }
+  try {
+    return window.sessionStorage.getItem(SPLASH_SESSION_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markSplashShownOnWeb(): void {
+  if (Platform.OS !== "web" || typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(SPLASH_SESSION_KEY, "1");
+  } catch {
+    // Ignore storage access errors
+  }
+}
 
 function RootNavigator() {
   const colorScheme = useColorScheme();
@@ -27,7 +67,7 @@ function RootNavigator() {
   const { isLoading, isAuthenticated, isGuest } = useAuth();
   const segments = useSegments();
   const rootNavState = useRootNavigationState();
-  const [splashDone, setSplashDone] = useState(false);
+  const [splashDone, setSplashDone] = useState(() => shouldSkipSplashOnWeb());
 
   // Match twttr-clone-central/src/pages/Feed.tsx: unauthenticated users go
   // straight to /auth behind the splash screen unless they choose Browse as guest.
@@ -72,6 +112,11 @@ function RootNavigator() {
         <Stack.Screen name="achievements" />
         <Stack.Screen name="live/index" />
         <Stack.Screen name="live/[streamId]" />
+        <Stack.Screen name="terms" />
+        <Stack.Screen name="privacy" />
+        <Stack.Screen name="guidelines" />
+        <Stack.Screen name="about" />
+        <Stack.Screen name="contact" />
         <Stack.Screen
           name="compose"
           options={{
@@ -83,7 +128,10 @@ function RootNavigator() {
       {!splashDone && (
         <SplashScreen
           ready={!isLoading}
-          onFinish={() => setSplashDone(true)}
+          onFinish={() => {
+            markSplashShownOnWeb();
+            setSplashDone(true);
+          }}
         />
       )}
     </View>
