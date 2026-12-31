@@ -12,6 +12,7 @@ export interface PublicProfile {
   hero_video_url?: string | null;
   hero_image_url?: string | null;
   location?: string | null;
+  username_changed_at?: string | null;
   social_links?: SocialLinks | null;
   followers_count?: number;
   following_count?: number;

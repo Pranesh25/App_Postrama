@@ -46,23 +46,38 @@ export async function sbGetCurrentUser(): Promise<CurrentUserContext> {
 
   const { data: profile } = await client
     .from("profiles")
-    .select("id, username, display_name, avatar_url, created_at, posting_banned_until")
+    .select("id, username, display_name, avatar_url, bio, location, created_at, posting_banned_until, username_changed_at")
     .eq("id", user.id)
     .maybeSingle();
 
+  const p = profile as unknown as {
+    id: string;
+    username: string;
+    display_name: string;
+    avatar_url: string | null;
+    bio?: string | null;
+    location?: string | null;
+    created_at: string;
+    posting_banned_until?: string | null;
+    username_changed_at?: string | null;
+  } | null;
+
   return {
     id: user.id,
-    profile: profile
+    profile: p
       ? {
-          id: profile.id,
-          username: profile.username,
-          display_name: profile.display_name,
-          avatar_url: profile.avatar_url,
-          created_at: profile.created_at,
+          id: p.id,
+          username: p.username,
+          display_name: p.display_name,
+          avatar_url: p.avatar_url,
+          bio: p.bio ?? null,
+          location: p.location ?? null,
+          created_at: p.created_at,
+          username_changed_at: p.username_changed_at ?? null,
         }
       : null,
     tier: "free",
-    postingBannedUntil: (profile as { posting_banned_until?: string | null } | null)?.posting_banned_until ?? null,
+    postingBannedUntil: p?.posting_banned_until ?? null,
   };
 }
 
@@ -538,7 +553,7 @@ export async function sbToggleFollow(
 
 export async function sbUpdateProfile(
   userId: string,
-  updates: { display_name?: string; bio?: string; location?: string }
+  updates: { display_name?: string; username?: string; bio?: string; location?: string }
 ): Promise<void> {
   const client = requireClient();
   const { error } = await client

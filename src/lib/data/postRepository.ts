@@ -197,6 +197,7 @@ export async function updateUserProfile(
   await runLive(() =>
     sbUpdateProfile(userId, {
       display_name: updates.display_name,
+      username: updates.username,
       bio: updates.bio,
       location: updates.location,
     })

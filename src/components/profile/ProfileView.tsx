@@ -9,6 +9,7 @@ import {
   ScrollView,
   Share,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
@@ -26,6 +27,7 @@ import {
   Lock,
   MapPin,
   PenSquare,
+  Settings,
   Share2,
   Trash2,
   X,
@@ -72,6 +74,8 @@ interface ProfileViewProps {
  */
 export function ProfileView({ username, showBack = false }: ProfileViewProps) {
   const queryClient = useQueryClient();
+  const { height: windowHeight } = useWindowDimensions();
+  const heroHeight = Math.max(520, windowHeight - 104);
   const { user, isAuthenticated } = useAuth();
   const currentUserId = user?.id ?? "";
   const [followLoading, setFollowLoading] = useState(false);
@@ -578,11 +582,11 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
       style={{ backgroundColor: "#000000" }}
     >
       <ScrollView className="flex-1" contentContainerStyle={{ paddingBottom: 36 }}>
-        {/* Full-bleed Hero Background (Back left, Share right, Name pinned at bottom) */}
+        {/* Full-screen Hero Background (stretches full viewport above tab bar) */}
         <View
           style={{
             width: "100%",
-            height: 360,
+            height: heroHeight,
             backgroundColor: "#0d0d0f",
             overflow: "hidden",
             position: "relative",
@@ -711,27 +715,69 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
               <ArrowLeft size={20} color="#ffffff" strokeWidth={2.2} />
             </Pressable>
 
-            <Pressable
-              onPress={handleShareProfile}
-              accessibilityLabel="Share profile"
-              style={({ pressed }) => [
-                {
-                  width: 40,
-                  height: 40,
-                  borderRadius: 20,
-                  backgroundColor: "rgba(0,0,0,0.45)",
-                  alignItems: "center",
-                  justifyContent: "center",
-                },
-                pressed && { opacity: 0.75 },
-              ]}
-            >
-              {copiedShare ? (
-                <Check size={19} color="#10b981" strokeWidth={2.4} />
-              ) : (
-                <Share2 size={19} color="#ffffff" strokeWidth={2.1} />
-              )}
-            </Pressable>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <Pressable
+                onPress={handleShareProfile}
+                accessibilityLabel="Share profile"
+                style={({ pressed }) => [
+                  {
+                    width: 40,
+                    height: 40,
+                    borderRadius: 20,
+                    backgroundColor: "rgba(0,0,0,0.48)",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  },
+                  pressed && { opacity: 0.75 },
+                ]}
+              >
+                {copiedShare ? (
+                  <Check size={19} color="#10b981" strokeWidth={2.4} />
+                ) : (
+                  <Share2 size={19} color="#ffffff" strokeWidth={2.1} />
+                )}
+              </Pressable>
+
+              {isOwn ? (
+                <Pressable
+                  onPress={() => router.push("/(tabs)/settings")}
+                  accessibilityLabel="Profile settings"
+                  style={({ pressed }) => [
+                    {
+                      width: 40,
+                      height: 40,
+                      borderRadius: 20,
+                      backgroundColor: "rgba(0,0,0,0.56)",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      position: "relative",
+                    },
+                    pressed && { opacity: 0.75 },
+                  ]}
+                >
+                  <Svg
+                    viewBox="0 0 40 40"
+                    width={40}
+                    height={40}
+                    style={{ position: "absolute", top: 0, left: 0 }}
+                    pointerEvents="none"
+                  >
+                    <Circle
+                      cx={20}
+                      cy={20}
+                      r={18}
+                      fill="none"
+                      stroke="#fa8231"
+                      strokeWidth={1.7}
+                      strokeDasharray="5 3"
+                    />
+                  </Svg>
+                  <View style={{ zIndex: 1 }}>
+                    <Settings size={18} color="#f5f0e6" strokeWidth={2.1} />
+                  </View>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
 
           {/* Uploading doodle overlay */}
@@ -837,11 +883,12 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
                     style={({ pressed }) => [
                       {
                         position: "absolute",
-                        right: -2,
-                        bottom: -2,
-                        width: 30,
-                        height: 30,
-                        borderRadius: 15,
+                        left: "50%",
+                        marginLeft: -14,
+                        bottom: -4,
+                        width: 28,
+                        height: 28,
+                        borderRadius: 14,
                         backgroundColor: "#fa8231",
                         borderWidth: 2,
                         borderColor: "#000000",
@@ -1038,28 +1085,9 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
             </View>
           ) : null}
 
-          {/* Clean primary action button */}
-          <View style={{ paddingTop: 4 }}>
-            {isOwn ? (
-              <Pressable
-                onPress={() => router.push("/(tabs)/settings")}
-                style={({ pressed }) => [
-                  {
-                    width: "100%",
-                    borderRadius: 999,
-                    backgroundColor: "#fa8231",
-                    paddingVertical: 12,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  },
-                  pressed && { opacity: 0.85 },
-                ]}
-              >
-                <Text style={{ fontSize: 14, fontWeight: "800", color: "#ffffff" }}>
-                  Edit Profile
-                </Text>
-              </Pressable>
-            ) : (
+          {/* Follow button only for other users' profiles (owner uses top-right doodled Settings icon) */}
+          {!isOwn ? (
+            <View style={{ paddingTop: 4 }}>
               <Pressable
                 onPress={handleFollowToggle}
                 disabled={followLoading}
@@ -1085,8 +1113,8 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
                       : "Follow"}
                 </Text>
               </Pressable>
-            )}
-          </View>
+            </View>
+          ) : null}
         </View>
 
         {/* Profile Tabs with wavy hand-drawn orange underline */}

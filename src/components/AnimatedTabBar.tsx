@@ -19,6 +19,7 @@ import {
 
 const USE_NATIVE_DRIVER = Platform.OS !== "web";
 const HIDDEN_ROUTES = new Set(["settings"]);
+const ROUTE_ALIASES: Record<string, string> = { settings: "profile" };
 const BAR_HEIGHT = 62;
 const CIRCLE_SIZE = 50;
 const NOTCH_OVERHANG = 18; // Cradles the circle deeper inside the U-notch like the reference
@@ -91,9 +92,10 @@ export function AnimatedTabBar({
   );
 
   const activeRouteName = state.routes[state.index]?.name;
+  const effectiveRouteName = ROUTE_ALIASES[activeRouteName ?? ""] ?? activeRouteName;
   const activeVisibleIndex = Math.max(
     0,
-    visibleRoutes.findIndex((r) => r.name === activeRouteName)
+    visibleRoutes.findIndex((r) => r.name === effectiveRouteName)
   );
 
   const animIndex = useRef(new Animated.Value(activeVisibleIndex)).current;
@@ -221,7 +223,8 @@ export function AnimatedTabBar({
                 target: route.key,
                 canPreventDefault: true,
               });
-              if (!isFocused && !event?.defaultPrevented) {
+              const onAliasSubpage = activeRouteName !== effectiveRouteName && route.name === effectiveRouteName;
+              if ((!isFocused || onAliasSubpage) && !event?.defaultPrevented) {
                 navigateToTab(route.key);
               }
             };
