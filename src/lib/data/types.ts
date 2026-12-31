@@ -108,6 +108,8 @@ export interface DirectMessage {
   content: string;
   created_at: string;
   is_read: boolean;
+  message_type?: string;
+  media_url?: string | null;
   reply_to_id?: string | null;
   reactions?: Record<string, string[]>;
 }

@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -11,8 +12,12 @@ import {
 } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
-import { ArrowLeft, CheckCheck, Reply, Send, X } from "lucide-react-native";
+import { ArrowLeft, CheckCheck, Reply, Send, Sparkles, X } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import {
+  GifPickerModal,
+  type SelectedGiphyItem,
+} from "@/components/media/GifPickerModal";
 import { Avatar } from "@/components/ui/Avatar";
 import {
   fetchConversationDetail,
@@ -39,6 +44,7 @@ export default function ConversationScreen() {
 
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const [gifOpen, setGifOpen] = useState(false);
   const [replyingTo, setReplyingTo] = useState<DirectMessage | null>(null);
   const [activeReactionMsgId, setActiveReactionMsgId] = useState<string | null>(
     null
@@ -66,6 +72,27 @@ export default function ConversationScreen() {
       });
       setText("");
       setReplyingTo(null);
+      await queryClient.invalidateQueries({
+        queryKey: ["conversation", conversationId],
+      });
+      await queryClient.invalidateQueries({ queryKey: ["conversations"] });
+      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleSendGif = async (item: SelectedGiphyItem) => {
+    if (!conversationId || !currentUserId || sending) return;
+    setSending(true);
+    try {
+      await sendDirectMessage({
+        conversationId,
+        senderId: currentUserId,
+        content: "",
+        mediaUrl: item.url,
+        messageType: item.kind === "stickers" ? "sticker" : "gif",
+      });
       await queryClient.invalidateQueries({
         queryKey: ["conversation", conversationId],
       });
@@ -203,16 +230,33 @@ export default function ConversationScreen() {
                       </View>
                     ) : null}
 
-                    <Text
-                      className={cn(
-                        "text-sm leading-5",
-                        isMine
-                          ? "text-white"
-                          : "text-foreground dark:text-foreground-dark"
-                      )}
-                    >
-                      {msg.content}
-                    </Text>
+                    {msg.media_url ? (
+                      <Image
+                        source={{ uri: msg.media_url }}
+                        style={{
+                          width: msg.message_type === "sticker" ? 132 : 210,
+                          height: msg.message_type === "sticker" ? 132 : 160,
+                          borderRadius: 12,
+                          marginBottom: msg.content ? 6 : 0,
+                        }}
+                        resizeMode={
+                          msg.message_type === "sticker" ? "contain" : "cover"
+                        }
+                      />
+                    ) : null}
+
+                    {msg.content ? (
+                      <Text
+                        className={cn(
+                          "text-sm leading-5",
+                          isMine
+                            ? "text-white"
+                            : "text-foreground dark:text-foreground-dark"
+                        )}
+                      >
+                        {msg.content}
+                      </Text>
+                    ) : null}
                   </Pressable>
 
                   {/* Reaction chips */}
@@ -286,6 +330,13 @@ export default function ConversationScreen() {
           ) : null}
 
           <View className="flex-row items-center gap-2">
+            <Pressable
+              onPress={() => setGifOpen(true)}
+              accessibilityLabel="Send GIF or sticker"
+              className="h-10 w-10 items-center justify-center rounded-full border border-border dark:border-border-dark bg-card dark:bg-card-dark active:opacity-75"
+            >
+              <Sparkles size={18} color="#fa8231" />
+            </Pressable>
             <TextInput
               value={text}
               onChangeText={setText}
@@ -311,6 +362,12 @@ export default function ConversationScreen() {
           </View>
         </View>
       </KeyboardAvoidingView>
+
+      <GifPickerModal
+        visible={gifOpen}
+        onClose={() => setGifOpen(false)}
+        onSelect={(item) => void handleSendGif(item)}
+      />
     </SafeAreaView>
   );
 }

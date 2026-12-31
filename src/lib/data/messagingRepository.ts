@@ -142,7 +142,7 @@ export async function fetchConversationDetail(
 
   const { data: msgRows, error } = await client
     .from("messages")
-    .select("id, conversation_id, sender_id, content, created_at, is_read, message_type")
+    .select("id, conversation_id, sender_id, content, created_at, is_read, message_type, media_url")
     .eq("conversation_id", conversationId)
     .order("created_at", { ascending: true })
     .limit(100);
@@ -175,9 +175,11 @@ export async function fetchConversationDetail(
     id: m.id,
     conversation_id: m.conversation_id,
     sender_id: m.sender_id,
-    content: m.content ?? (m.message_type ? `[${m.message_type}]` : ""),
+    content: m.content ?? "",
     created_at: m.created_at,
     is_read: Boolean(m.is_read),
+    message_type: m.message_type,
+    media_url: m.media_url ?? null,
     reactions: reactionsByMsg[m.id] ?? {},
   }));
 
@@ -201,18 +203,22 @@ export async function sendDirectMessage(input: {
   senderId: string;
   content: string;
   replyToId?: string | null;
+  mediaUrl?: string | null;
+  messageType?: "text" | "gif" | "sticker";
 }): Promise<DirectMessage> {
   const client = requireClient();
+  const messageType = input.messageType ?? (input.mediaUrl ? "gif" : "text");
   // Notifications are generated strictly by DB triggers/RPCs — never client inserts.
   const { data, error } = await client
     .from("messages")
     .insert({
       conversation_id: input.conversationId,
       sender_id: input.senderId,
-      content: input.content.trim(),
-      message_type: "text",
+      content: input.content.trim() || null,
+      message_type: messageType,
+      media_url: input.mediaUrl ?? null,
     })
-    .select("id, conversation_id, sender_id, content, created_at, is_read")
+    .select("id, conversation_id, sender_id, content, created_at, is_read, message_type, media_url")
     .single();
   if (error) throw error;
 
@@ -228,6 +234,8 @@ export async function sendDirectMessage(input: {
     content: data.content ?? "",
     created_at: data.created_at,
     is_read: Boolean(data.is_read),
+    message_type: data.message_type,
+    media_url: data.media_url ?? null,
     reactions: {},
   };
 }

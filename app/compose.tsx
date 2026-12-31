@@ -20,9 +20,11 @@ import {
   ListOrdered,
   Lock,
   Plus,
+  Sparkles,
   X,
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { GifPickerModal } from "@/components/media/GifPickerModal";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { CharacterCounter } from "@/components/ui/CharacterCounter";
@@ -56,6 +58,8 @@ export default function ComposePostScreen() {
   const [showPoll, setShowPoll] = useState(false);
   const [pollOptions, setPollOptions] = useState<string[]>(["", ""]);
   const [imageUri, setImageUri] = useState<string | null>(null);
+  const [gifOpen, setGifOpen] = useState(false);
+  const [isGif, setIsGif] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
   const [unlockPriceText, setUnlockPriceText] = useState("");
   const [previewText, setPreviewText] = useState("");
@@ -93,6 +97,7 @@ export default function ComposePostScreen() {
     });
     if (!picked.canceled && picked.assets[0]?.uri) {
       setImageUri(picked.assets[0].uri);
+      setIsGif(false);
     }
   };
 
@@ -270,16 +275,24 @@ export default function ComposePostScreen() {
             </Text>
           </View>
 
-          {/* Image Preview */}
+          {/* Image / GIF Preview */}
           {imageUri ? (
             <View className="relative overflow-hidden rounded-2xl border border-border dark:border-border-dark bg-black">
               <Image
                 source={{ uri: imageUri }}
-                className="h-56 w-full"
-                resizeMode="cover"
+                style={{ width: "100%", height: 224 }}
+                resizeMode={isGif ? "contain" : "cover"}
               />
+              {isGif ? (
+                <View className="absolute left-2 top-2 rounded-md bg-black/75 px-2 py-0.5">
+                  <Text className="text-[10px] font-bold text-white">GIF</Text>
+                </View>
+              ) : null}
               <Pressable
-                onPress={() => setImageUri(null)}
+                onPress={() => {
+                  setImageUri(null);
+                  setIsGif(false);
+                }}
                 className="absolute right-2 top-2 h-8 w-8 items-center justify-center rounded-full bg-black/70"
               >
                 <X size={16} color="#ffffff" />
@@ -412,6 +425,23 @@ export default function ComposePostScreen() {
           </Pressable>
 
           <Pressable
+            onPress={() => setGifOpen(true)}
+            className="flex-row items-center gap-1.5 rounded-xl px-3 py-2 active:bg-muted dark:active:bg-muted-dark"
+            accessibilityLabel="Add GIF or sticker"
+          >
+            <Sparkles size={20} color={isGif ? "#fa8231" : "#64748b"} />
+            <Text
+              className={`text-xs font-medium ${
+                isGif
+                  ? "text-primary"
+                  : "text-foreground dark:text-foreground-dark"
+              }`}
+            >
+              GIF
+            </Text>
+          </Pressable>
+
+          <Pressable
             onPress={() => setShowPoll((v) => !v)}
             className="flex-row items-center gap-1.5 rounded-xl px-3 py-2 active:bg-muted dark:active:bg-muted-dark"
           >
@@ -428,6 +458,15 @@ export default function ComposePostScreen() {
           </Pressable>
         </View>
       </KeyboardAvoidingView>
+
+      <GifPickerModal
+        visible={gifOpen}
+        onClose={() => setGifOpen(false)}
+        onSelect={(item) => {
+          setImageUri(item.url);
+          setIsGif(true);
+        }}
+      />
     </SafeAreaView>
   );
 }
