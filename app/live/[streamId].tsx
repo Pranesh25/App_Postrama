@@ -211,6 +211,29 @@ export default function LiveStreamRoomScreen() {
     });
   };
 
+  // Instant Realtime sync on this stream room so viewers see "Stream Ended" with zero refresh
+  useEffect(() => {
+    if (!supabase || !streamId) return;
+    const channel = supabase
+      .channel(`live-room-${streamId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "live_streams",
+          filter: `id=eq.${streamId}`,
+        },
+        () => {
+          void queryClient.invalidateQueries({ queryKey: ["live-stream", streamId] });
+        }
+      )
+      .subscribe();
+    return () => {
+      void supabase?.removeChannel(channel);
+    };
+  }, [streamId, queryClient]);
+
   const handleEndStream = async () => {
     if (!supabase || !streamId || !isHost) return;
     setEnding(true);
@@ -221,6 +244,12 @@ export default function LiveStreamRoomScreen() {
         .update({ is_active: false, ended_at: new Date().toISOString() })
         .eq("id", streamId)
         .eq("user_id", currentUserId);
+      // Immediately evict ended stream from local cache so it vanishes with ZERO delay/refresh
+      queryClient.setQueryData(
+        ["live-streams-neon"],
+        (old: Array<{ id: string }> | undefined) =>
+          Array.isArray(old) ? old.filter((s) => s.id !== streamId) : old
+      );
       await queryClient.invalidateQueries({ queryKey: ["live-stream", streamId] });
       await queryClient.invalidateQueries({ queryKey: ["live-streams-neon"] });
       router.replace("/live" as Href);

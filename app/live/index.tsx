@@ -86,14 +86,19 @@ export default function LiveDirectoryScreen() {
 
   const { data: allStreams = [], isLoading } = useQuery({
     queryKey: ["live-streams-neon"],
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
     queryFn: async (): Promise<StreamRow[]> => {
       if (!supabase) return [];
+      const cutoffIso = new Date(Date.now() - STALE_STREAM_MS).toISOString();
       const { data, error } = await supabase
         .from("live_streams")
         .select(
           "id, user_id, title, description, category, viewer_count, total_views, is_active, started_at, last_heartbeat_at"
         )
-        .order("is_active", { ascending: false })
+        .eq("is_active", true)
+        .gte("last_heartbeat_at", cutoffIso)
         .order("started_at", { ascending: false })
         .limit(50);
       if (error || !data) return [];
@@ -120,32 +125,53 @@ export default function LiveDirectoryScreen() {
       }
 
       const nowMs = Date.now();
-      return data.map((r) => {
-        const hb = r.last_heartbeat_at || r.started_at;
-        const hbMs = hb ? new Date(hb).getTime() : 0;
-        const fresh = hbMs > 0 && nowMs - hbMs <= STALE_STREAM_MS;
-        return {
-          id: r.id,
-          user_id: r.user_id,
-          title: r.title ?? "Untitled stream",
-          description: r.description ?? null,
-          category: r.category ?? "IRL",
-          viewer_count: r.viewer_count ?? 0,
-          total_views: r.total_views ?? 0,
-          is_active: Boolean(r.is_active),
-          is_truly_live: Boolean(r.is_active) && fresh,
-          started_at: r.started_at ?? new Date().toISOString(),
-          last_heartbeat_at: r.last_heartbeat_at ?? null,
-          host: profMap.get(r.user_id) ?? {
-            username: "host",
-            display_name: "Creator",
-            avatar_url: null,
-          },
-        };
-      });
+      return data
+        .map((r) => {
+          const hb = r.last_heartbeat_at || r.started_at;
+          const hbMs = hb ? new Date(hb).getTime() : 0;
+          const fresh = hbMs > 0 && nowMs - hbMs <= STALE_STREAM_MS;
+          return {
+            id: r.id,
+            user_id: r.user_id,
+            title: r.title ?? "Untitled stream",
+            description: r.description ?? null,
+            category: r.category ?? "IRL",
+            viewer_count: r.viewer_count ?? 0,
+            total_views: r.total_views ?? 0,
+            is_active: Boolean(r.is_active),
+            is_truly_live: Boolean(r.is_active) && fresh,
+            started_at: r.started_at ?? new Date().toISOString(),
+            last_heartbeat_at: r.last_heartbeat_at ?? null,
+            host: profMap.get(r.user_id) ?? {
+              username: "host",
+              display_name: "Creator",
+              avatar_url: null,
+            },
+          };
+        })
+        .filter((s) => s.is_truly_live);
     },
     refetchInterval: 10000,
   });
+
+  // Instant Supabase Realtime sync: streams appear & disappear with ZERO refresh!
+  useEffect(() => {
+    if (!supabase) return;
+    const channel = supabase
+      .channel("live-streams-directory")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "live_streams" },
+        () => {
+          void queryClient.invalidateQueries({ queryKey: ["live-streams-neon"] });
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase?.removeChannel(channel);
+    };
+  }, [queryClient]);
 
   const liveNow = useMemo(
     () => allStreams.filter((s) => s.is_truly_live),
