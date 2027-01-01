@@ -491,7 +491,11 @@ export default function ConversationScreen() {
     else Alert.alert("Reported", msg);
   };
 
-  const translateSingleMessage = async (msg: DirectMessage, lang = targetLang) => {
+  const translateSingleMessage = async (
+    msg: DirectMessage,
+    lang = targetLang,
+    showErrors = false
+  ) => {
     if (!supabase || !msg.content?.trim()) return;
     const cacheKey = `${msg.id}:${lang}`;
     if (translations[cacheKey] || translationInFlightRef.current.has(cacheKey)) return;
@@ -502,18 +506,28 @@ export default function ConversationScreen() {
       const { data: res, error } = await supabase.functions.invoke("translate-message", {
         body: { text: msg.content, targetLang: lang },
       });
-      if (!error && res?.translatedText) {
-        setTranslations((prev) => ({
-          ...prev,
-          [cacheKey]: {
-            text: String(res.translatedText),
-            sourceLang: String(res.detectedSourceLang || "auto"),
-          },
-        }));
-        setShowOriginalMap((prev) => ({ ...prev, [msg.id]: false }));
+      if (error || !res?.translatedText) {
+        if (showErrors) {
+          const msgErr = res?.error || error?.message || "Translation unavailable right now.";
+          if (Platform.OS === "web") window.alert(msgErr);
+          else Alert.alert("Translate failed", msgErr);
+        }
+        return;
       }
-    } catch {
-      // Non-fatal: keep showing original message text
+      setTranslations((prev) => ({
+        ...prev,
+        [cacheKey]: {
+          text: String(res.translatedText),
+          sourceLang: String(res.detectedSourceLang || "auto"),
+        },
+      }));
+      setShowOriginalMap((prev) => ({ ...prev, [msg.id]: false }));
+    } catch (err) {
+      if (showErrors) {
+        const msgErr = err instanceof Error ? err.message : "Translation failed.";
+        if (Platform.OS === "web") window.alert(msgErr);
+        else Alert.alert("Translate failed", msgErr);
+      }
     } finally {
       translationInFlightRef.current.delete(cacheKey);
       setTranslatingIds((prev) => {
@@ -524,19 +538,75 @@ export default function ConversationScreen() {
     }
   };
 
-  // Auto-translate incoming messages when enabled
+  // On native fallback only (web uses IntersectionObserver to translate ONLY messages visible on screen!)
   useEffect(() => {
-    if (!autoTranslate || !currentUserId) return;
+    if (Platform.OS === "web" || !autoTranslate || !currentUserId) return;
     const incoming = allMessages.filter(
       (m) => m.sender_id !== currentUserId && Boolean(m.content?.trim())
     );
-    incoming.slice(-15).forEach((m) => {
+    incoming.slice(-6).forEach((m) => {
       const cacheKey = `${m.id}:${targetLang}`;
       if (!translations[cacheKey] && !translationInFlightRef.current.has(cacheKey)) {
-        void translateSingleMessage(m, targetLang);
+        void translateSingleMessage(m, targetLang, false);
       }
     });
   }, [autoTranslate, targetLang, allMessages, currentUserId]);
+
+  // Shared web IntersectionObserver: translates ONLY incoming messages visible inside the scroll viewport
+  const visibleMsgCallbackRef = useRef<(msgId: string) => void>(() => {});
+  visibleMsgCallbackRef.current = (msgId: string) => {
+    if (!autoTranslate || !currentUserId) return;
+    const msg = allMessages.find((m) => m.id === msgId);
+    if (!msg || msg.sender_id === currentUserId || !msg.content?.trim()) return;
+    const cacheKey = `${msg.id}:${targetLang}`;
+    if (!translations[cacheKey] && !translationInFlightRef.current.has(cacheKey)) {
+      void translateSingleMessage(msg, targetLang, false);
+    }
+  };
+
+  const observerRef = useRef<IntersectionObserver | null>(null);
+  const msgNodesRef = useRef<Map<string, Element>>(new Map());
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof IntersectionObserver === "undefined") return;
+    if (!autoTranslate) {
+      observerRef.current?.disconnect();
+      observerRef.current = null;
+      return;
+    }
+    const obs = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const id = (entry.target as HTMLElement).dataset?.msgId;
+          if (id) visibleMsgCallbackRef.current(id);
+        }
+      },
+      { threshold: 0.1 }
+    );
+    observerRef.current = obs;
+    // Immediately observe all mounted message nodes currently on screen
+    msgNodesRef.current.forEach((el) => obs.observe(el));
+    return () => {
+      obs.disconnect();
+      if (observerRef.current === obs) observerRef.current = null;
+    };
+  }, [autoTranslate, targetLang]);
+
+  const registerMsgNode = (msgId: string, node: any) => {
+    if (Platform.OS !== "web") return;
+    const prev = msgNodesRef.current.get(msgId);
+    if (prev && prev !== node) {
+      observerRef.current?.unobserve(prev);
+    }
+    if (node) {
+      if (node.dataset) node.dataset.msgId = msgId;
+      msgNodesRef.current.set(msgId, node);
+      observerRef.current?.observe(node);
+    } else {
+      msgNodesRef.current.delete(msgId);
+    }
+  };
 
   return (
     <SafeAreaView className="flex-1" style={{ backgroundColor: "#000000" }}>
@@ -605,39 +675,55 @@ export default function ConversationScreen() {
           </Text>
         </Pressable>
 
-        <View style={{ position: "relative" }}>
+        <Pressable
+          onPress={() => {
+            setTranslateMenuOpen(true);
+            setMenuOpen(false);
+          }}
+          accessibilityLabel="Translation settings"
+          style={{
+            width: 34,
+            height: 34,
+            flexShrink: 0,
+            borderRadius: 17,
+            backgroundColor: autoTranslate ? "rgba(250,130,49,0.16)" : "#131315",
+            borderWidth: 1,
+            borderColor: translateMenuOpen || autoTranslate ? "#fa8231" : "#2e2c2a",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Languages size={15} color={translateMenuOpen || autoTranslate ? "#fa8231" : "#f5f0e6"} />
+        </Pressable>
+
+        {/* Translate Menu Modal (never clipped behind messages) */}
+        <Modal
+          visible={translateMenuOpen}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setTranslateMenuOpen(false)}
+        >
           <Pressable
-            onPress={() => {
-              setTranslateMenuOpen((v) => !v);
-              setMenuOpen(false);
-            }}
+            onPress={() => setTranslateMenuOpen(false)}
             style={{
-              width: 34,
-              height: 34,
-              borderRadius: 17,
-              backgroundColor: autoTranslate ? "rgba(250,130,49,0.16)" : "#131315",
-              borderWidth: 1,
-              borderColor: translateMenuOpen || autoTranslate ? "#fa8231" : "#2e2c2a",
-              alignItems: "center",
-              justifyContent: "center",
+              flex: 1,
+              backgroundColor: "rgba(0,0,0,0.45)",
+              alignItems: "flex-end",
+              justifyContent: "flex-start",
+              paddingTop: 64,
+              paddingRight: 14,
             }}
           >
-            <Languages size={15} color={translateMenuOpen || autoTranslate ? "#fa8231" : "#f5f0e6"} />
-          </Pressable>
-          {translateMenuOpen ? (
-            <View
+            <Pressable
+              onPress={(e) => e.stopPropagation()}
               style={{
-                position: "absolute",
-                top: 40,
-                right: 0,
-                width: 210,
-                borderRadius: 14,
-                borderWidth: 1.2,
-                borderColor: "#2e2c2a",
+                width: 240,
+                borderRadius: 16,
+                borderWidth: 1.4,
+                borderColor: "#c8a34b",
                 backgroundColor: "#131315",
-                padding: 8,
-                zIndex: 60,
-                gap: 6,
+                padding: 10,
+                gap: 8,
               }}
             >
               <Pressable
@@ -646,13 +732,13 @@ export default function ConversationScreen() {
                   flexDirection: "row",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  paddingHorizontal: 8,
-                  paddingVertical: 7,
-                  borderRadius: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                  borderRadius: 10,
                   backgroundColor: autoTranslate ? "rgba(250,130,49,0.14)" : "#1b1b1e",
                 }}
               >
-                <Text style={{ fontSize: 12, fontWeight: "700", color: "#f5f0e6" }}>
+                <Text style={{ fontSize: 12.5, fontWeight: "700", color: "#f5f0e6" }}>
                   Auto-translate
                 </Text>
                 <Text
@@ -674,14 +760,14 @@ export default function ConversationScreen() {
                   backgroundColor: "#0a0a0c",
                   borderWidth: 1,
                   borderColor: "#2e2c2a",
-                  borderRadius: 8,
-                  paddingHorizontal: 9,
-                  paddingVertical: 6,
-                  fontSize: 12,
+                  borderRadius: 10,
+                  paddingHorizontal: 10,
+                  paddingVertical: 7,
+                  fontSize: 12.5,
                   color: "#f5f0e6",
                 }}
               />
-              <ScrollView style={{ maxHeight: 220 }}>
+              <ScrollView style={{ maxHeight: 240 }}>
                 {filteredLanguages.map((lang) => {
                   const selected = targetLang === lang.code;
                   return (
@@ -689,12 +775,18 @@ export default function ConversationScreen() {
                       key={lang.code}
                       onPress={() => {
                         updateTargetLang(lang.code);
+                        // Automatically enable viewport-only translation when picking a language
+                        setAutoTranslate(true);
+                        if (Platform.OS === "web" && typeof localStorage !== "undefined") {
+                          localStorage.setItem(AUTO_TR_STORAGE_KEY, "1");
+                        }
+                        setShowOriginalMap({});
                         setTranslateMenuOpen(false);
                         setLangSearch("");
                       }}
                       style={{
-                        paddingHorizontal: 8,
-                        paddingVertical: 6,
+                        paddingHorizontal: 9,
+                        paddingVertical: 7,
                         borderRadius: 8,
                         backgroundColor: selected ? "rgba(250,130,49,0.16)" : "transparent",
                         flexDirection: "row",
@@ -709,7 +801,8 @@ export default function ConversationScreen() {
                           color: selected ? "#fa8231" : "#f5f0e6",
                         }}
                       >
-                        {lang.label} <Text style={{ fontSize: 11, color: "#9e9890" }}>{lang.native}</Text>
+                        {lang.label}{" "}
+                        <Text style={{ fontSize: 11, color: "#9e9890" }}>{lang.native}</Text>
                       </Text>
                       <Text style={{ fontSize: 10, color: "#9e9890" }}>
                         {lang.code.toUpperCase()}
@@ -723,9 +816,9 @@ export default function ConversationScreen() {
                   </Text>
                 ) : null}
               </ScrollView>
-            </View>
-          ) : null}
-        </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
 
         {/* WhatsApp-style Audio & Video Call buttons */}
         <Pressable
@@ -889,6 +982,72 @@ export default function ConversationScreen() {
         </Pressable>
       </Modal>
 
+      {/* Clean Sub-Header Translate Bar (like the inspiration screenshot) */}
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 10,
+          paddingHorizontal: 14,
+          paddingVertical: 7,
+          borderBottomWidth: 1,
+          borderBottomColor: "#141416",
+          backgroundColor: "#050506",
+        }}
+      >
+        <Pressable
+          onPress={() => {
+            if (autoTranslate) {
+              setAutoTranslate(false);
+              if (Platform.OS === "web" && typeof localStorage !== "undefined") {
+                localStorage.setItem(AUTO_TR_STORAGE_KEY, "0");
+              }
+              const nextOrig: Record<string, boolean> = {};
+              allMessages.forEach((m) => {
+                nextOrig[m.id] = true;
+              });
+              setShowOriginalMap(nextOrig);
+            } else {
+              setAutoTranslate(true);
+              if (Platform.OS === "web" && typeof localStorage !== "undefined") {
+                localStorage.setItem(AUTO_TR_STORAGE_KEY, "1");
+              }
+              setShowOriginalMap({});
+            }
+          }}
+          style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+        >
+          <Languages size={14} color={autoTranslate ? "#fa8231" : "#f5f0e6"} />
+          <Text
+            style={{
+              fontSize: 12.5,
+              fontWeight: "700",
+              color: autoTranslate ? "#fa8231" : "#e5e0d8",
+            }}
+          >
+            {autoTranslate
+              ? "Show Original"
+              : `Translate all to ${
+                  TRANSLATE_LANGUAGES.find((l) => l.code === targetLang)?.label ??
+                  targetLang.toUpperCase()
+                }`}
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() => {
+            setTranslateMenuOpen(true);
+            setMenuOpen(false);
+          }}
+          accessibilityLabel="Choose translation language"
+          hitSlop={8}
+          style={{ paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 }}
+        >
+          <Text style={{ fontSize: 14, fontWeight: "900", color: "#9e9890", letterSpacing: 1 }}>
+            •••
+          </Text>
+        </Pressable>
+      </View>
+
       {searchOpen ? (
         <View
           style={{
@@ -989,6 +1148,7 @@ export default function ConversationScreen() {
                 return (
                   <View
                     key={msg.id}
+                    ref={(node) => registerMsgNode(msg.id, node)}
                     style={{
                       maxWidth: "82%",
                       alignSelf: isMine ? "flex-end" : "flex-start",
@@ -997,11 +1157,41 @@ export default function ConversationScreen() {
                   >
                     <View style={{ position: "relative" }}>
                       <Pressable
-                        onPress={() =>
+                        onPress={() => {
+                          if (activeReactionMsgId === msg.id) {
+                            setActiveReactionMsgId(null);
+                            return;
+                          }
+                          if (!msg.content?.trim()) {
+                            setActiveReactionMsgId(msg.id);
+                            return;
+                          }
+                          const ck = `${msg.id}:${targetLang}`;
+                          if (translations[ck]) {
+                            setShowOriginalMap((prev) => ({
+                              ...prev,
+                              [msg.id]: !prev[msg.id],
+                            }));
+                          } else {
+                            void translateSingleMessage(msg, targetLang, true);
+                          }
+                        }}
+                        onLongPress={() =>
                           setActiveReactionMsgId((prev) =>
                             prev === msg.id ? null : msg.id
                           )
                         }
+                        delayLongPress={280}
+                        {...(Platform.OS === "web"
+                          ? ({
+                              onContextMenu: (e: any) => {
+                                e?.preventDefault?.();
+                                setActiveReactionMsgId((prev) =>
+                                  prev === msg.id ? null : msg.id
+                                );
+                              },
+                            } as Record<string, unknown>)
+                          : {})}
                         style={{
                           borderRadius: 18,
                           backgroundColor: isMine ? "#fa8231" : "#131315",
@@ -1022,21 +1212,22 @@ export default function ConversationScreen() {
                         <View
                           style={{
                             marginBottom: 6,
-                            borderLeftWidth: 2,
-                            borderLeftColor: isMine ? "rgba(255,255,255,0.7)" : "#c8a34b",
+                            borderLeftWidth: 3,
+                            borderLeftColor: "#c8a34b",
                             backgroundColor: isMine
-                              ? "rgba(255,255,255,0.14)"
-                              : "rgba(200,163,75,0.1)",
-                            borderRadius: 6,
-                            paddingHorizontal: 8,
-                            paddingVertical: 4,
+                              ? "#131315"
+                              : "rgba(200,163,75,0.12)",
+                            borderRadius: 8,
+                            paddingHorizontal: 10,
+                            paddingVertical: 5,
                           }}
                         >
                           <Text
                             numberOfLines={1}
                             style={{
-                              fontSize: 11,
-                              color: isMine ? "rgba(255,255,255,0.9)" : "#c8c2b8",
+                              fontSize: 11.5,
+                              fontWeight: "600",
+                              color: isMine ? "#f5f0e6" : "#d8d2c8",
                             }}
                           >
                             {quoted.content || "Media"}
@@ -1310,7 +1501,7 @@ export default function ConversationScreen() {
                           <Pressable
                             onPress={() => {
                               setActiveReactionMsgId(null);
-                              void translateSingleMessage(msg, targetLang);
+                              void translateSingleMessage(msg, targetLang, true);
                             }}
                             style={{
                               flexDirection: "row",
