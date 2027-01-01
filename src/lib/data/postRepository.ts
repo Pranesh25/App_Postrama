@@ -230,6 +230,9 @@ export async function fetchUserPreferences(
 ): Promise<UserPreferences> {
   if (!userId) {
     return {
+      allNotifications: true,
+      likeNotifications: true,
+      communityNotifications: true,
       emailNotifications: true,
       pushNotifications: true,
       mentionNotifications: true,

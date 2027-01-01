@@ -20,12 +20,10 @@ import {
   CheckCheck,
   Languages,
   Mic,
-  MicOff,
   MoreVertical,
   Paperclip,
   Pencil,
   Phone,
-  PhoneOff,
   Reply,
   Search,
   Send,
@@ -33,7 +31,6 @@ import {
   Square,
   Trash2,
   Video,
-  VideoOff,
   X,
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -43,6 +40,7 @@ import {
   type SelectedGiphyItem,
 } from "@/components/media/GifPickerModal";
 import { Avatar } from "@/components/ui/Avatar";
+import { blockUser } from "@/lib/data/blockRepository";
 import { supabase } from "@/integrations/supabase/client";
 import {
   deleteDirectMessage,
@@ -54,6 +52,7 @@ import {
 import { uploadPostMedia } from "@/lib/data/mediaUpload";
 import type { DirectMessage } from "@/lib/data/types";
 import { useAuth } from "@/providers/AuthProvider";
+import { useCall } from "@/providers/CallProvider";
 import { formatRelativeTime } from "@/lib/utils/postMetrics";
 
 const QUICK_REACTIONS = ["👍", "❤️", "🔥", "😂"];
@@ -107,6 +106,7 @@ export default function ConversationScreen() {
   const { conversationId } = useLocalSearchParams<{ conversationId: string }>();
   const queryClient = useQueryClient();
   const { user } = useAuth();
+  const { startCall } = useCall();
   const currentUserId = user?.id ?? "";
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
@@ -142,11 +142,6 @@ export default function ConversationScreen() {
   const [showOriginalMap, setShowOriginalMap] = useState<Record<string, boolean>>({});
   const [translatingIds, setTranslatingIds] = useState<Record<string, boolean>>({});
   const translationInFlightRef = useRef<Set<string>>(new Set());
-
-  // WhatsApp-style Audio / Video Call state (uses LiveKit token when configured)
-  const [callMode, setCallMode] = useState<"audio" | "video" | null>(null);
-  const [callMuted, setCallMuted] = useState(false);
-  const [callCamOff, setCallCamOff] = useState(false);
 
   const filteredLanguages = langSearch.trim()
     ? TRANSLATE_LANGUAGES.filter(
@@ -447,6 +442,33 @@ export default function ConversationScreen() {
     ]);
   };
 
+  const handleBlockFromChat = async () => {
+    setMenuOpen(false);
+    if (!currentUserId || !conversation?.other_user.id) return;
+    if (Platform.OS === "web") {
+      if (
+        !window.confirm(
+          `Block @${conversation.other_user.username}? Neither of you will see each other's posts, comments, videos, or messages.`
+        )
+      ) {
+        return;
+      }
+    }
+    try {
+      await blockUser(currentUserId, conversation.other_user.id);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["conversations"] }),
+        queryClient.invalidateQueries({ queryKey: ["pilot-posts"] }),
+        queryClient.invalidateQueries({ queryKey: ["blocked-users"] }),
+      ]);
+      router.replace("/(tabs)/messages");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not block user.";
+      if (Platform.OS === "web") window.alert(msg);
+      else Alert.alert("Block failed", msg);
+    }
+  };
+
   const handleReport = async () => {
     setMenuOpen(false);
     if (!supabase || !currentUserId || !conversation?.other_user.id) return;
@@ -708,9 +730,17 @@ export default function ConversationScreen() {
         {/* WhatsApp-style Audio & Video Call buttons */}
         <Pressable
           onPress={() => {
-            setCallMuted(false);
-            setCallCamOff(false);
-            setCallMode("audio");
+            if (!conversation?.other_user.id || !currentUserId) return;
+            void startCall({
+              callType: "audio",
+              conversationId: conversationId || null,
+              target: {
+                userId: conversation.other_user.id,
+                displayName: conversation.other_user.display_name,
+                username: conversation.other_user.username,
+                avatarUrl: conversation.other_user.avatar_url,
+              },
+            });
           }}
           accessibilityLabel="Audio call"
           style={{
@@ -730,9 +760,17 @@ export default function ConversationScreen() {
 
         <Pressable
           onPress={() => {
-            setCallMuted(false);
-            setCallCamOff(false);
-            setCallMode("video");
+            if (!conversation?.other_user.id || !currentUserId) return;
+            void startCall({
+              callType: "video",
+              conversationId: conversationId || null,
+              target: {
+                userId: conversation.other_user.id,
+                displayName: conversation.other_user.display_name,
+                username: conversation.other_user.username,
+                avatarUrl: conversation.other_user.avatar_url,
+              },
+            });
           }}
           accessibilityLabel="Video call"
           style={{
@@ -797,6 +835,11 @@ export default function ConversationScreen() {
                 zIndex: 50,
               }}
             >
+              <Pressable onPress={() => void handleBlockFromChat()} style={{ padding: 9, borderRadius: 8 }}>
+                <Text style={{ fontSize: 12.5, fontWeight: "700", color: "#fca5a5" }}>
+                  Block user
+                </Text>
+              </Pressable>
               <Pressable onPress={handleReport} style={{ padding: 9, borderRadius: 8 }}>
                 <Text style={{ fontSize: 12.5, fontWeight: "700", color: "#fca5a5" }}>
                   Report / Flag
@@ -1441,115 +1484,6 @@ export default function ConversationScreen() {
         onClose={() => setGifOpen(false)}
         onSelect={(item) => void handleSendGif(item)}
       />
-
-      {/* WhatsApp-style Doodled Audio / Video Call Overlay */}
-      <Modal
-        visible={Boolean(callMode)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setCallMode(null)}
-      >
-        <View
-          style={{
-            flex: 1,
-            backgroundColor: "rgba(0,0,0,0.92)",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 24,
-            gap: 20,
-          }}
-        >
-          <View
-            style={{
-              width: "100%",
-              maxWidth: 340,
-              borderRadius: 24,
-              borderWidth: 1.6,
-              borderColor: "#c8a34b",
-              backgroundColor: "#131315",
-              padding: 28,
-              alignItems: "center",
-              gap: 14,
-            }}
-          >
-            <Avatar
-              size="lg"
-              src={conversation?.other_user.avatar_url}
-              fallback={conversation?.other_user.display_name || "U"}
-            />
-            <Text style={{ fontSize: 20, fontWeight: "800", color: "#f5f0e6" }}>
-              {conversation?.other_user.display_name || "Member"}
-            </Text>
-            <Text style={{ fontSize: 13, fontWeight: "600", color: "#fa8231" }}>
-              {callMode === "video" ? "Video Call · Connecting…" : "Audio Call · Connecting…"}
-            </Text>
-            <Text
-              style={{
-                fontSize: 11.5,
-                color: "#9e9890",
-                textAlign: "center",
-                lineHeight: 17,
-              }}
-            >
-              Add LIVEKIT_URL, LIVEKIT_API_KEY & LIVEKIT_API_SECRET in Supabase Secrets to enable live audio/video media.
-            </Text>
-
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 16, marginTop: 10 }}>
-              <Pressable
-                onPress={() => setCallMuted((v) => !v)}
-                style={{
-                  width: 50,
-                  height: 50,
-                  borderRadius: 25,
-                  borderWidth: 1.4,
-                  borderColor: callMuted ? "#fa8231" : "#2e2c2a",
-                  backgroundColor: callMuted ? "rgba(250,130,49,0.2)" : "#1f1f22",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                {callMuted ? <MicOff size={20} color="#fa8231" /> : <Mic size={20} color="#f5f0e6" />}
-              </Pressable>
-
-              {callMode === "video" ? (
-                <Pressable
-                  onPress={() => setCallCamOff((v) => !v)}
-                  style={{
-                    width: 50,
-                    height: 50,
-                    borderRadius: 25,
-                    borderWidth: 1.4,
-                    borderColor: callCamOff ? "#fa8231" : "#2e2c2a",
-                    backgroundColor: callCamOff ? "rgba(250,130,49,0.2)" : "#1f1f22",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  {callCamOff ? (
-                    <VideoOff size={20} color="#fa8231" />
-                  ) : (
-                    <Video size={20} color="#f5f0e6" />
-                  )}
-                </Pressable>
-              ) : null}
-
-              <Pressable
-                onPress={() => setCallMode(null)}
-                style={{
-                  width: 54,
-                  height: 54,
-                  borderRadius: 27,
-                  backgroundColor: "#ef4444",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <PhoneOff size={22} color="#ffffff" />
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
     </SafeAreaView>
   );
 }

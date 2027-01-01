@@ -199,6 +199,96 @@ export type Database = {
           },
         ]
       }
+      call_participants: {
+        Row: {
+          call_id: string
+          created_at: string
+          id: string
+          invited_by: string | null
+          joined_at: string | null
+          left_at: string | null
+          status: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          call_id: string
+          created_at?: string
+          id?: string
+          invited_by?: string | null
+          joined_at?: string | null
+          left_at?: string | null
+          status?: string
+          user_id: string
+        }
+        Update: {
+          call_id?: string
+          created_at?: string
+          id?: string
+          invited_by?: string | null
+          joined_at?: string | null
+          left_at?: string | null
+          status?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "call_participants_call_id_fkey"
+            columns: ["call_id"]
+            isOneToOne: false
+            referencedRelation: "call_sessions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      call_sessions: {
+        Row: {
+          call_type: string
+          conversation_id: string | null
+          created_at: string
+          created_by: string
+          ended_at: string | null
+          id: string
+          max_participants: number
+          room_name: string
+          started_at: string | null
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          call_type: string
+          conversation_id?: string | null
+          created_at?: string
+          created_by: string
+          ended_at?: string | null
+          id?: string
+          max_participants?: number
+          room_name: string
+          started_at?: string | null
+          status?: string
+        }
+        Update: {
+          call_type?: string
+          conversation_id?: string | null
+          created_at?: string
+          created_by?: string
+          ended_at?: string | null
+          id?: string
+          max_participants?: number
+          room_name?: string
+          started_at?: string | null
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "call_sessions_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       comment_hashtags: {
         Row: {
           comment_id: string
@@ -2344,6 +2434,28 @@ export type Database = {
           },
         ]
       }
+      user_blocks: {
+        Row: {
+          blocked_id: string
+          blocker_id: string
+          created_at: string
+          id: string
+        }
+        ComputedFields: never
+        Insert: {
+          blocked_id: string
+          blocker_id: string
+          created_at?: string
+          id?: string
+        }
+        Update: {
+          blocked_id?: string
+          blocker_id?: string
+          created_at?: string
+          id?: string
+        }
+        Relationships: []
+      }
       user_reports: {
         Row: {
           admin_note: string | null
@@ -2416,11 +2528,14 @@ export type Database = {
       }
       user_settings: {
         Row: {
+          all_notifications: boolean
           comment_notifications: boolean
+          community_notifications: boolean
           dm_notifications: boolean
           dm_permission: string
           email_notifications: boolean
           follow_notifications: boolean
+          like_notifications: boolean
           mention_notifications: boolean
           private_profile: boolean
           push_notifications: boolean
@@ -2431,11 +2546,14 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          all_notifications?: boolean
           comment_notifications?: boolean
+          community_notifications?: boolean
           dm_notifications?: boolean
           dm_permission?: string
           email_notifications?: boolean
           follow_notifications?: boolean
+          like_notifications?: boolean
           mention_notifications?: boolean
           private_profile?: boolean
           push_notifications?: boolean
@@ -2445,11 +2563,14 @@ export type Database = {
           user_id: string
         }
         Update: {
+          all_notifications?: boolean
           comment_notifications?: boolean
+          community_notifications?: boolean
           dm_notifications?: boolean
           dm_permission?: string
           email_notifications?: boolean
           follow_notifications?: boolean
+          like_notifications?: boolean
           mention_notifications?: boolean
           private_profile?: boolean
           push_notifications?: boolean

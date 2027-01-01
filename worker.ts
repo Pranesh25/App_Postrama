@@ -15,6 +15,7 @@ const NOINDEX_PREFIXES = [
   "/admin",
   "/auth",
   "/messages",
+  "/notifications",
   "/journal",
   "/compose",
   "/reset-password",

@@ -18,6 +18,7 @@ import { router } from "expo-router";
 import {
   ArrowLeft,
   Award,
+  Ban,
   Calendar,
   Camera,
   Check,
@@ -37,6 +38,7 @@ import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from "react-nativ
 import { AvatarCropModal } from "@/components/profile/AvatarCropModal";
 import { FollowListModal } from "@/components/profile/FollowListModal";
 import { VideoTrimModal } from "@/components/profile/VideoTrimModal";
+import { blockUser, isUserBlockedByMe, unblockUser } from "@/lib/data/blockRepository";
 import { Avatar } from "@/components/ui/Avatar";
 import { EarlyAdopterBadge, VerifiedTick } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -80,6 +82,7 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
   const { user, isAuthenticated } = useAuth();
   const currentUserId = user?.id ?? "";
   const [followLoading, setFollowLoading] = useState(false);
+  const [blockLoading, setBlockLoading] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
   const [followListMode, setFollowListMode] = useState<"followers" | "following" | null>(null);
   const [cropSourceUri, setCropSourceUri] = useState<string | null>(null);
@@ -141,6 +144,38 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
     },
     enabled: Boolean(profile?.id),
   });
+
+  const { data: isBlockedByMe = false } = useQuery({
+    queryKey: ["is-blocked", currentUserId, profile?.id],
+    queryFn: () => isUserBlockedByMe(currentUserId, profile!.id),
+    enabled: Boolean(currentUserId && profile?.id && currentUserId !== profile.id),
+  });
+
+  const handleBlockToggle = async () => {
+    if (!profile || !currentUserId) return;
+    if (!isBlockedByMe && Platform.OS === "web") {
+      if (
+        !window.confirm(
+          `Block @${profile.username}? You and @${profile.username} won't see each other's posts, comments, videos, or messages.`
+        )
+      ) {
+        return;
+      }
+    }
+    setBlockLoading(true);
+    try {
+      if (isBlockedByMe) await unblockUser(currentUserId, profile.id);
+      else await blockUser(currentUserId, profile.id);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["is-blocked", currentUserId, profile.id] }),
+        queryClient.invalidateQueries({ queryKey: ["profile-detail"] }),
+        queryClient.invalidateQueries({ queryKey: ["pilot-posts"] }),
+        queryClient.invalidateQueries({ queryKey: ["blocked-users"] }),
+      ]);
+    } finally {
+      setBlockLoading(false);
+    }
+  };
 
   const handleFollowToggle = async () => {
     if (!profile) return;
@@ -1103,32 +1138,70 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
             </View>
           ) : null}
 
-          {/* Follow button only for other users' profiles (owner uses top-right doodled Settings icon) */}
+          {/* Follow & Block buttons only for other users' profiles */}
           {!isOwn ? (
-            <View style={{ paddingTop: 4 }}>
+            <View style={{ paddingTop: 4, flexDirection: "row", gap: 8 }}>
               <Pressable
                 onPress={handleFollowToggle}
-                disabled={followLoading}
+                disabled={followLoading || isBlockedByMe}
                 style={({ pressed }) => [
                   {
-                    width: "100%",
+                    flex: 1,
                     borderRadius: 999,
-                    backgroundColor: profile.is_following ? "#131315" : "#fa8231",
-                    borderWidth: profile.is_following ? 1.3 : 0,
+                    backgroundColor: isBlockedByMe
+                      ? "#1b1b1e"
+                      : profile.is_following
+                      ? "#131315"
+                      : "#fa8231",
+                    borderWidth: profile.is_following || isBlockedByMe ? 1.3 : 0,
                     borderColor: "#2e2c2a",
                     paddingVertical: 12,
                     alignItems: "center",
                     justifyContent: "center",
+                    opacity: isBlockedByMe ? 0.5 : 1,
                   },
                   pressed && { opacity: 0.85 },
                 ]}
               >
                 <Text style={{ fontSize: 14, fontWeight: "800", color: "#ffffff" }}>
-                  {followLoading
+                  {isBlockedByMe
+                    ? "Blocked"
+                    : followLoading
                     ? "..."
                     : profile.is_following
-                      ? "Following"
-                      : "Follow"}
+                    ? "Following"
+                    : "Follow"}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => void handleBlockToggle()}
+                disabled={blockLoading}
+                accessibilityLabel={isBlockedByMe ? "Unblock user" : "Block user"}
+                style={({ pressed }) => [
+                  {
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 5,
+                    borderRadius: 999,
+                    borderWidth: 1.3,
+                    borderColor: isBlockedByMe ? "#fa8231" : "#3a2525",
+                    backgroundColor: isBlockedByMe ? "rgba(250,130,49,0.14)" : "#181212",
+                    paddingHorizontal: 14,
+                    paddingVertical: 12,
+                  },
+                  pressed && { opacity: 0.8 },
+                ]}
+              >
+                <Ban size={14} color={isBlockedByMe ? "#fa8231" : "#fca5a5"} />
+                <Text
+                  style={{
+                    fontSize: 13,
+                    fontWeight: "700",
+                    color: isBlockedByMe ? "#fa8231" : "#fca5a5",
+                  }}
+                >
+                  {blockLoading ? "..." : isBlockedByMe ? "Unblock" : "Block"}
                 </Text>
               </Pressable>
             </View>

@@ -92,14 +92,16 @@ export default function VideoReelsScreen() {
       if (!supabase) return [];
       const { data, error } = await supabase
         .from("posts")
-        .select("id, user_id, title, content, media_urls, view_count")
+        .select("id, user_id, title, content, media_urls, view_count, is_clip")
         .eq("media_type", "video")
         .is("community_id", null)
         .order("created_at", { ascending: false })
         .limit(40);
       if (error || !data) return [];
 
-      const reelOnly = data.filter((r) => /#shorts?\b|#reels?\b/i.test(r.content ?? ""));
+      const reelOnly = data.filter(
+        (r) => Boolean(r.is_clip) || /#shorts?\b|#reels?\b/i.test(r.content ?? "")
+      );
       const userIds = Array.from(new Set(reelOnly.map((r) => r.user_id).filter(Boolean)));
       const profMap = new Map<string, string>();
       if (userIds.length > 0) {

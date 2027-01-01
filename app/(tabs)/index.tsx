@@ -15,6 +15,7 @@ import {
   AlertCircle,
   Award,
   BarChart3,
+  Bell,
   BookOpen,
   Clapperboard,
   Film,
@@ -72,6 +73,7 @@ export default function FeedScreen() {
   const currentUserId = user?.id ?? "";
   const [activeTab, setActiveTab] = useState<FeedTab>("all");
   const [refreshing, setRefreshing] = useState(false);
+  const [showTopExtras, setShowTopExtras] = useState(true);
 
   useEffect(() => {
     if (Platform.OS === "web" && typeof document !== "undefined") {
@@ -112,6 +114,43 @@ export default function FeedScreen() {
     },
     staleTime: 60_000,
   });
+
+  // Live unread notifications count for the Bell badge
+  const { data: unreadNotifCount = 0 } = useQuery({
+    queryKey: ["unread-notifications", currentUserId],
+    queryFn: async () => {
+      if (!supabase || !currentUserId) return 0;
+      const { count } = await supabase
+        .from("notifications")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", currentUserId)
+        .eq("is_read", false);
+      return count ?? 0;
+    },
+    enabled: Boolean(currentUserId),
+  });
+
+  useEffect(() => {
+    if (!supabase || !currentUserId) return;
+    const channel = supabase
+      .channel(`feed-notif-badge-${currentUserId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "notifications",
+          filter: `user_id=eq.${currentUserId}`,
+        },
+        () => {
+          void queryClient.invalidateQueries({ queryKey: ["unread-notifications", currentUserId] });
+        }
+      )
+      .subscribe();
+    return () => {
+      void supabase?.removeChannel(channel);
+    };
+  }, [currentUserId, queryClient]);
 
   const rawPosts = postsRes?.data ?? [];
 
@@ -206,13 +245,91 @@ export default function FeedScreen() {
           </Svg>
         </View>
 
-        {/* Round User Profile Icon wrapped in hand-drawn orange/gold scribble ring */}
-        <Pressable
-          onPress={() =>
-            router.push(isAuthenticated ? "/(tabs)/profile" : "/auth")
-          }
-          accessibilityRole="button"
-          accessibilityLabel={isAuthenticated ? "Open profile" : "Sign in"}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+          {/* Notification Bell right beside Profile icon */}
+          <Pressable
+            onPress={() =>
+              router.push(
+                isAuthenticated
+                  ? ("/notifications" as "/blog")
+                  : ({ pathname: "/auth", params: { next: "/notifications" } } as unknown as "/blog")
+              )
+            }
+            accessibilityLabel="Notifications"
+            style={({ pressed }) => [
+              {
+                width: 38,
+                height: 38,
+                borderRadius: 19,
+                backgroundColor: "#161618",
+                borderWidth: 1.2,
+                borderColor: unreadNotifCount > 0 ? "#fa8231" : "#2e2c2a",
+                alignItems: "center",
+                justifyContent: "center",
+                position: "relative",
+              },
+              pressed && { opacity: 0.78 },
+            ]}
+          >
+            <Bell
+              size={17}
+              color={unreadNotifCount > 0 ? "#fa8231" : "#f5f0e6"}
+              strokeWidth={2}
+            />
+            {unreadNotifCount > 0 ? (
+              <View
+                style={{
+                  position: "absolute",
+                  top: -3,
+                  right: -3,
+                  minWidth: 16,
+                  height: 16,
+                  borderRadius: 8,
+                  backgroundColor: "#fa8231",
+                  borderWidth: 1.5,
+                  borderColor: "#000000",
+                  paddingHorizontal: 3,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text style={{ fontSize: 9.5, fontWeight: "900", color: "#111111" }}>
+                  {unreadNotifCount > 99 ? "99+" : unreadNotifCount}
+                </Text>
+              </View>
+            ) : null}
+          </Pressable>
+
+          {/* Refresh button for quick tap-to-refresh on web & desktop */}
+          {Platform.OS === "web" ? (
+            <Pressable
+              onPress={() => void handleRefresh()}
+              accessibilityLabel="Refresh feed"
+              style={({ pressed }) => [
+                {
+                  width: 34,
+                  height: 34,
+                  borderRadius: 17,
+                  backgroundColor: "#161618",
+                  borderWidth: 1,
+                  borderColor: "#2e2c2a",
+                  alignItems: "center",
+                  justifyContent: "center",
+                },
+                pressed && { opacity: 0.78 },
+              ]}
+            >
+              <RefreshCw size={14} color={refreshing ? "#fa8231" : "#9e9890"} />
+            </Pressable>
+          ) : null}
+
+          {/* Round User Profile Icon wrapped in hand-drawn orange/gold scribble ring */}
+          <Pressable
+            onPress={() =>
+              router.push(isAuthenticated ? "/(tabs)/profile" : "/auth")
+            }
+            accessibilityRole="button"
+            accessibilityLabel={isAuthenticated ? "Open profile" : "Sign in"}
           style={({ pressed }) => [
             {
               width: 44,
@@ -270,10 +387,14 @@ export default function FeedScreen() {
             )}
           </View>
         </Pressable>
+        </View>
       </View>
 
-      {/* Quick-Nav Tactile Zine Icon Strip */}
-      <View className="bg-background-dark">
+      {/* Collapsible Quick-Nav Strip & Live Competition Ticket (hides when scrolling down, returns at top) */}
+      {showTopExtras ? (
+        <>
+          {/* Quick-Nav Tactile Zine Icon Strip */}
+          <View className="bg-background-dark">
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -324,6 +445,8 @@ export default function FeedScreen() {
       {/* Doodled Competition Ticket Hero — right below Quick-Nav icons & above For You */}
       {activeCompetition ? (
         <FeedCompeteTicket competition={activeCompetition} />
+      ) : null}
+        </>
       ) : null}
 
       {/* Feed Tabs with hand-drawn wavy orange underline */}
@@ -408,6 +531,12 @@ export default function FeedScreen() {
               tintColor="#fa8231"
             />
           }
+          scrollEventThrottle={16}
+          onScroll={(e) => {
+            const y = e.nativeEvent.contentOffset.y;
+            if (y > 48 && showTopExtras) setShowTopExtras(false);
+            else if (y <= 12 && !showTopExtras) setShowTopExtras(true);
+          }}
           ListHeaderComponent={
             <View>
               {isAuthenticated ? (

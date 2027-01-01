@@ -57,6 +57,7 @@ export default function VideoHomeScreen() {
         .from("posts")
         .select("id, slug, user_id, title, content, media_urls, thumbnail_url, view_count, created_at")
         .eq("media_type", "video")
+        .eq("is_clip", false)
         .is("community_id", null)
         .order("created_at", { ascending: false })
         .limit(40);

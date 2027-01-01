@@ -8,6 +8,7 @@ import { Platform, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { SplashScreen } from "@/components/SplashScreen";
 import { AuthProvider, useAuth } from "@/providers/AuthProvider";
+import { CallProvider } from "@/providers/CallProvider";
 
 export const __BUILD_TAG = "20261231h";
 
@@ -176,7 +177,9 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
-          <RootNavigator />
+          <CallProvider>
+            <RootNavigator />
+          </CallProvider>
         </AuthProvider>
       </QueryClientProvider>
     </SafeAreaProvider>

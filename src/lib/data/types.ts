@@ -27,6 +27,9 @@ export interface HashtagSummary {
 }
 
 export interface UserPreferences {
+  allNotifications: boolean;
+  likeNotifications: boolean;
+  communityNotifications: boolean;
   emailNotifications: boolean;
   pushNotifications: boolean;
   mentionNotifications: boolean;

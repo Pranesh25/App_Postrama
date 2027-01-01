@@ -42,6 +42,7 @@ import {
   updateUserProfile,
 } from "@/lib/data/postRepository";
 import type { UserPreferences } from "@/lib/data/types";
+import { BlockedUsersSection } from "@/components/settings/BlockedUsersSection";
 import { useAuth } from "@/providers/AuthProvider";
 import { countWords, validateSocialLink } from "@/lib/utils/linkValidation";
 
@@ -1000,41 +1001,65 @@ export default function SettingsScreen() {
                 ) : tab === "notifications" && prefs ? (
                   <View>
                     {renderSwitchRow(
-                      "Push Notifications",
-                      "Likes, comments, and mentions on mobile",
-                      prefs.pushNotifications,
-                      (v) => void togglePref("pushNotifications", v)
+                      "All Notifications",
+                      "Master switch — turn off to pause every notification at once",
+                      prefs.allNotifications,
+                      (v) => void togglePref("allNotifications", v)
                     )}
-                    {renderSwitchRow(
-                      "Email Notifications",
-                      "Weekly digest and important account updates",
-                      prefs.emailNotifications,
-                      (v) => void togglePref("emailNotifications", v)
-                    )}
-                    {renderSwitchRow(
-                      "Mentions",
-                      "When someone tags you with @handle",
-                      prefs.mentionNotifications,
-                      (v) => void togglePref("mentionNotifications", v)
-                    )}
-                    {renderSwitchRow(
-                      "New Followers",
-                      "When someone follows your profile",
-                      prefs.followNotifications,
-                      (v) => void togglePref("followNotifications", v)
-                    )}
-                    {renderSwitchRow(
-                      "Comments & Replies",
-                      "Activity on your posts and threads",
-                      prefs.commentNotifications,
-                      (v) => void togglePref("commentNotifications", v)
-                    )}
-                    {renderSwitchRow(
-                      "Direct Messages",
-                      "New messages in your inbox",
-                      prefs.dmNotifications,
-                      (v) => void togglePref("dmNotifications", v)
-                    )}
+                    <View
+                      style={{
+                        opacity: prefs.allNotifications ? 1 : 0.45,
+                      }}
+                    >
+                      {renderSwitchRow(
+                        "Likes",
+                        "When someone likes your post or video",
+                        prefs.likeNotifications,
+                        (v) => void togglePref("likeNotifications", v)
+                      )}
+                      {renderSwitchRow(
+                        "Comments & Replies",
+                        "Activity on your posts and threads",
+                        prefs.commentNotifications,
+                        (v) => void togglePref("commentNotifications", v)
+                      )}
+                      {renderSwitchRow(
+                        "Direct Messages",
+                        "New messages in your inbox",
+                        prefs.dmNotifications,
+                        (v) => void togglePref("dmNotifications", v)
+                      )}
+                      {renderSwitchRow(
+                        "New Followers",
+                        "When someone follows your profile",
+                        prefs.followNotifications,
+                        (v) => void togglePref("followNotifications", v)
+                      )}
+                      {renderSwitchRow(
+                        "Community Activity",
+                        "New posts in joined communities and new members",
+                        prefs.communityNotifications,
+                        (v) => void togglePref("communityNotifications", v)
+                      )}
+                      {renderSwitchRow(
+                        "Mentions",
+                        "When someone tags you with @handle",
+                        prefs.mentionNotifications,
+                        (v) => void togglePref("mentionNotifications", v)
+                      )}
+                      {renderSwitchRow(
+                        "Push Notifications",
+                        "Mobile push delivery when enabled",
+                        prefs.pushNotifications,
+                        (v) => void togglePref("pushNotifications", v)
+                      )}
+                      {renderSwitchRow(
+                        "Email Notifications",
+                        "Weekly digest and important account updates",
+                        prefs.emailNotifications,
+                        (v) => void togglePref("emailNotifications", v)
+                      )}
+                    </View>
                   </View>
                 ) : tab === "privacy" && prefs ? (
                   <View style={{ gap: 6 }}>
@@ -1095,6 +1120,10 @@ export default function SettingsScreen() {
                         })}
                       </View>
                     </View>
+
+                    {user?.id ? (
+                      <BlockedUsersSection currentUserId={user.id} />
+                    ) : null}
                   </View>
                 ) : tab === "account" ? (
                   <View style={{ gap: 14 }}>

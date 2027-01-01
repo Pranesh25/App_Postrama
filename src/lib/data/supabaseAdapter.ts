@@ -415,6 +415,8 @@ export async function sbListFeedPosts(): Promise<PostItem[]> {
     .from("posts")
     .select(POST_SELECT)
     .is("community_id", null)
+    .or("media_type.is.null,media_type.neq.video")
+    .eq("is_clip", false)
     .order("created_at", { ascending: false })
     .limit(40);
   if (error) throw error;
@@ -556,6 +558,8 @@ export async function sbGetPostsByUserId(userId: string): Promise<PostItem[]> {
     .select(POST_SELECT)
     .eq("user_id", userId)
     .is("community_id", null)
+    .or("media_type.is.null,media_type.neq.video")
+    .eq("is_clip", false)
     .order("created_at", { ascending: false })
     .limit(40);
   if (error) throw error;
@@ -642,12 +646,15 @@ export async function sbGetPreferences(userId: string) {
   const { data, error } = await client
     .from("user_settings")
     .select(
-      "email_notifications, push_notifications, mention_notifications, follow_notifications, dm_notifications, comment_notifications, private_profile, show_online_status, searchable, dm_permission"
+      "all_notifications, like_notifications, community_notifications, email_notifications, push_notifications, mention_notifications, follow_notifications, dm_notifications, comment_notifications, private_profile, show_online_status, searchable, dm_permission"
     )
     .eq("user_id", userId)
     .maybeSingle();
   if (error) throw error;
   return {
+    allNotifications: data?.all_notifications ?? true,
+    likeNotifications: data?.like_notifications ?? true,
+    communityNotifications: data?.community_notifications ?? true,
     emailNotifications: data?.email_notifications ?? true,
     pushNotifications: data?.push_notifications ?? true,
     mentionNotifications: data?.mention_notifications ?? true,
@@ -667,6 +674,9 @@ export async function sbGetPreferences(userId: string) {
 export async function sbUpdatePreferences(
   userId: string,
   prefs: Partial<{
+    allNotifications: boolean;
+    likeNotifications: boolean;
+    communityNotifications: boolean;
     emailNotifications: boolean;
     pushNotifications: boolean;
     mentionNotifications: boolean;
@@ -681,6 +691,12 @@ export async function sbUpdatePreferences(
 ) {
   const client = requireClient();
   const row: Record<string, unknown> = { user_id: userId };
+  if (prefs.allNotifications !== undefined)
+    row.all_notifications = prefs.allNotifications;
+  if (prefs.likeNotifications !== undefined)
+    row.like_notifications = prefs.likeNotifications;
+  if (prefs.communityNotifications !== undefined)
+    row.community_notifications = prefs.communityNotifications;
   if (prefs.emailNotifications !== undefined)
     row.email_notifications = prefs.emailNotifications;
   if (prefs.pushNotifications !== undefined)

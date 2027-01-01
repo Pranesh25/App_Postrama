@@ -6,13 +6,15 @@ import {
   Pressable,
   ScrollView,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { X } from "lucide-react-native";
+import { Ban, Search, X } from "lucide-react-native";
 import { Avatar } from "@/components/ui/Avatar";
 import { supabase } from "@/integrations/supabase/client";
+import { blockUser } from "@/lib/data/blockRepository";
 import { toggleFollowUser } from "@/lib/data/postRepository";
 
 type FollowUserRow = {
@@ -43,6 +45,7 @@ export function FollowListModal({
 }: FollowListModalProps) {
   const queryClient = useQueryClient();
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
 
   const { data: users = [], isLoading } = useQuery({
     queryKey: ["follow-list", profileUserId, mode, viewerId],
@@ -90,7 +93,41 @@ export function FollowListModal({
         (viewerFollowersRes.data ?? []).map((r) => r.follower_id)
       );
 
-      return (profsRes.data ?? []).map((p) => ({
+      const handleBlock = async (target: FollowUserRow) => {
+    if (!viewerId || busyId) return;
+    const confirmed =
+      Platform.OS === "web"
+        ? window.confirm(
+            `Block @${target.username}? You and @${target.username} won't see each other's posts, comments, videos, or messages.`
+          )
+        : true;
+    if (!confirmed) return;
+
+    setBusyId(target.id);
+    try {
+      await blockUser(viewerId, target.id);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["follow-list"] }),
+        queryClient.invalidateQueries({ queryKey: ["profile-detail"] }),
+        queryClient.invalidateQueries({ queryKey: ["pilot-posts"] }),
+        queryClient.invalidateQueries({ queryKey: ["blocked-users"] }),
+      ]);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const filteredUsers = searchQuery.trim()
+    ? users.filter((u) => {
+        const q = searchQuery.trim().toLowerCase();
+        return (
+          u.username.toLowerCase().includes(q) ||
+          u.display_name.toLowerCase().includes(q)
+        );
+      })
+    : users;
+
+  return (profsRes.data ?? []).map((p) => ({
         id: p.id!,
         username: p.username ?? "member",
         display_name: p.display_name ?? p.username ?? "Member",
@@ -140,6 +177,40 @@ export function FollowListModal({
       setBusyId(null);
     }
   };
+
+  const handleBlock = async (target: FollowUserRow) => {
+    if (!viewerId || busyId) return;
+    const confirmed =
+      Platform.OS === "web"
+        ? window.confirm(
+            `Block @${target.username}? You and @${target.username} won't see each other's posts, comments, videos, or messages.`
+          )
+        : true;
+    if (!confirmed) return;
+
+    setBusyId(target.id);
+    try {
+      await blockUser(viewerId, target.id);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["follow-list"] }),
+        queryClient.invalidateQueries({ queryKey: ["profile-detail"] }),
+        queryClient.invalidateQueries({ queryKey: ["pilot-posts"] }),
+        queryClient.invalidateQueries({ queryKey: ["blocked-users"] }),
+      ]);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const filteredUsers = searchQuery.trim()
+    ? users.filter((u) => {
+        const q = searchQuery.trim().toLowerCase();
+        return (
+          u.username.toLowerCase().includes(q) ||
+          u.display_name.toLowerCase().includes(q)
+        );
+      })
+    : users;
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -195,24 +266,87 @@ export function FollowListModal({
             </Pressable>
           </View>
 
+          {users.length > 0 ? (
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                marginHorizontal: 14,
+                marginTop: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: "#2e2c2a",
+                backgroundColor: "#0a0a0c",
+              }}
+            >
+              <Search size={14} color="#9e9890" />
+              <TextInput
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder={`Search ${mode}...`}
+                placeholderTextColor="#78736c"
+                style={{ flex: 1, fontSize: 13.5, color: "#f5f0e6" }}
+              />
+            </View>
+          ) : null}
+
           {isLoading ? (
             <View style={{ padding: 32, alignItems: "center" }}>
               <ActivityIndicator color="#fa8231" />
             </View>
-          ) : users.length === 0 ? (
+          ) : filteredUsers.length === 0 ? (
             <View style={{ padding: 32, alignItems: "center" }}>
               <Text style={{ fontSize: 13.5, color: "#9e9890" }}>
-                {mode === "followers"
+                {searchQuery.trim()
+                  ? "No users matched your search."
+                  : mode === "followers"
                   ? "No followers yet."
                   : "Not following anyone yet."}
               </Text>
             </View>
           ) : (
             <ScrollView style={{ padding: 10 }}>
-              {users.map((u) => {
+              {filteredUsers.map((u) => {
                 const isSelf = u.id === viewerId;
                 const isBusy = busyId === u.id;
-                return (
+                const handleBlock = async (target: FollowUserRow) => {
+    if (!viewerId || busyId) return;
+    const confirmed =
+      Platform.OS === "web"
+        ? window.confirm(
+            `Block @${target.username}? You and @${target.username} won't see each other's posts, comments, videos, or messages.`
+          )
+        : true;
+    if (!confirmed) return;
+
+    setBusyId(target.id);
+    try {
+      await blockUser(viewerId, target.id);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["follow-list"] }),
+        queryClient.invalidateQueries({ queryKey: ["profile-detail"] }),
+        queryClient.invalidateQueries({ queryKey: ["pilot-posts"] }),
+        queryClient.invalidateQueries({ queryKey: ["blocked-users"] }),
+      ]);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const filteredUsers = searchQuery.trim()
+    ? users.filter((u) => {
+        const q = searchQuery.trim().toLowerCase();
+        return (
+          u.username.toLowerCase().includes(q) ||
+          u.display_name.toLowerCase().includes(q)
+        );
+      })
+    : users;
+
+  return (
                   <View
                     key={u.id}
                     style={{
@@ -295,6 +429,24 @@ export function FollowListModal({
                             </Text>
                           </Pressable>
                         ) : null}
+
+                        <Pressable
+                          onPress={() => void handleBlock(u)}
+                          disabled={isBusy}
+                          accessibilityLabel={`Block @${u.username}`}
+                          style={{
+                            width: 28,
+                            height: 28,
+                            borderRadius: 14,
+                            borderWidth: 1,
+                            borderColor: "#3a2525",
+                            backgroundColor: "#1c1313",
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <Ban size={13} color="#fca5a5" />
+                        </Pressable>
                       </View>
                     ) : null}
                   </View>

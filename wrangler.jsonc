@@ -19,6 +19,8 @@
       "/auth/*",
       "/messages",
       "/messages/*",
+      "/notifications",
+      "/notifications/*",
       "/journal",
       "/journal/*",
       "/compose",
