@@ -23,6 +23,7 @@ const CATEGORIES = ["All", "Tech", "Music", "Vlogs", "Design", "Gaming", "News"]
 
 type VideoPostRow = {
   id: string;
+  slug: string | null;
   user_id: string;
   title: string | null;
   content: string;
@@ -54,7 +55,7 @@ export default function VideoHomeScreen() {
       if (!supabase) return [];
       const { data, error } = await supabase
         .from("posts")
-        .select("id, user_id, title, content, media_urls, thumbnail_url, view_count, created_at")
+        .select("id, slug, user_id, title, content, media_urls, thumbnail_url, view_count, created_at")
         .eq("media_type", "video")
         .is("community_id", null)
         .order("created_at", { ascending: false })
@@ -80,6 +81,7 @@ export default function VideoHomeScreen() {
         const author = profMap.get(row.user_id);
         return {
           id: row.id,
+          slug: row.slug ?? null,
           user_id: row.user_id,
           title: row.title ?? null,
           content: row.content ?? "",
@@ -264,7 +266,7 @@ export default function VideoHomeScreen() {
                       onPress={() =>
                         router.push({
                           pathname: "/video/[videoId]" as never,
-                          params: { videoId: vid.id },
+                          params: { videoId: vid.slug || vid.id },
                         } as never)
                       }
                       style={({ pressed }) => [

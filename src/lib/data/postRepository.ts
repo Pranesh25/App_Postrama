@@ -19,6 +19,7 @@ import {
   sbSearchAll,
   sbToggleFollow,
   sbToggleLike,
+  sbUpdateComment,
   sbUpdatePreferences,
   sbUpdateProfile,
   sbVotePoll,
@@ -299,6 +300,14 @@ export async function createComment(
 ): Promise<DataResult<{ id: string }>> {
   const created = await runLive(() => sbCreateComment(input));
   return { data: created, source: "supabase" };
+}
+
+export async function updateComment(
+  commentId: string,
+  content: string
+): Promise<DataResult<void>> {
+  await runLive(() => sbUpdateComment(commentId, content));
+  return { data: undefined, source: "supabase" };
 }
 
 export async function deleteComment(

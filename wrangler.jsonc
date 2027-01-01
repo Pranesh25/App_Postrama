@@ -1,9 +1,29 @@
 {
   "name": "app-postrama",
+  "main": "./worker.ts",
   "compatibility_date": "2026-12-31",
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/sitemap.xml",
+      "/post/*",
+      "/community/*",
+      "/blog/*",
+      "/video/*",
+      "/compete/*",
+      "/admin",
+      "/admin/*",
+      "/auth",
+      "/auth/*",
+      "/messages",
+      "/messages/*",
+      "/journal",
+      "/journal/*",
+      "/compose",
+      "/reset-password"
+    ]
   },
   "observability": {
     "enabled": true,

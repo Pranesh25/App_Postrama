@@ -35,6 +35,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { AvatarCropModal } from "@/components/profile/AvatarCropModal";
+import { FollowListModal } from "@/components/profile/FollowListModal";
 import { VideoTrimModal } from "@/components/profile/VideoTrimModal";
 import { Avatar } from "@/components/ui/Avatar";
 import { EarlyAdopterBadge, VerifiedTick } from "@/components/ui/Badge";
@@ -80,6 +81,7 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
   const currentUserId = user?.id ?? "";
   const [followLoading, setFollowLoading] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
+  const [followListMode, setFollowListMode] = useState<"followers" | "following" | null>(null);
   const [cropSourceUri, setCropSourceUri] = useState<string | null>(null);
   const [trimTarget, setTrimTarget] = useState<{
     file: Blob;
@@ -157,7 +159,7 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
         Boolean(profile.is_following)
       );
       await queryClient.invalidateQueries({
-        queryKey: ["profile-detail", username],
+        queryKey: ["profile-detail"],
       });
       await queryClient.invalidateQueries({ queryKey: ["following-ids"] });
     } finally {
@@ -1004,19 +1006,40 @@ export function ProfileView({ username, showBack = false }: ProfileViewProps) {
           </View>
 
           <View style={{ flexDirection: "row", alignItems: "center", gap: 22, paddingTop: 2 }}>
-            <Text style={{ fontSize: 13.5, color: "#9e9890" }}>
-              <Text style={{ fontWeight: "800", color: "#ffffff", fontSize: 15 }}>
-                {profile.following_count ?? 0}
-              </Text>{" "}
-              Following
-            </Text>
-            <Text style={{ fontSize: 13.5, color: "#9e9890" }}>
-              <Text style={{ fontWeight: "800", color: "#ffffff", fontSize: 15 }}>
-                {profile.followers_count ?? 0}
-              </Text>{" "}
-              Followers
-            </Text>
+            <Pressable
+              onPress={() => setFollowListMode("following")}
+              style={({ pressed }) => [pressed && { opacity: 0.7 }]}
+            >
+              <Text style={{ fontSize: 13.5, color: "#9e9890" }}>
+                <Text style={{ fontWeight: "800", color: "#ffffff", fontSize: 15 }}>
+                  {profile.following_count ?? 0}
+                </Text>{" "}
+                Following
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setFollowListMode("followers")}
+              style={({ pressed }) => [pressed && { opacity: 0.7 }]}
+            >
+              <Text style={{ fontSize: 13.5, color: "#9e9890" }}>
+                <Text style={{ fontWeight: "800", color: "#ffffff", fontSize: 15 }}>
+                  {profile.followers_count ?? 0}
+                </Text>{" "}
+                Followers
+              </Text>
+            </Pressable>
           </View>
+
+          {followListMode && profile ? (
+            <FollowListModal
+              visible={Boolean(followListMode)}
+              onClose={() => setFollowListMode(null)}
+              profileUserId={profile.id}
+              mode={followListMode}
+              viewerId={currentUserId}
+              isOwnProfile={isOwn}
+            />
+          ) : null}
 
           {socialEntries.length > 0 ? (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>

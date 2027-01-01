@@ -46,6 +46,7 @@ export interface EngagementRef {
 
 export interface PostItem {
   id: string;
+  slug?: string | null;
   user_id: string;
   title?: string | null;
   content: string;
@@ -79,11 +80,14 @@ export interface CommentItem {
   media_url?: string | null;
   media_type?: "gif" | "sticker" | string | null;
   created_at: string;
+  updated_at?: string | null;
+  edited_at?: string | null;
   public_profiles?: PublicProfile | null;
 }
 
 export interface CommunityRef {
   id: string;
+  slug?: string | null;
   visibility: "public" | "private" | string;
   created_by: string;
   name?: string;
@@ -115,6 +119,7 @@ export interface DirectMessage {
   message_type?: string;
   media_url?: string | null;
   reply_to_id?: string | null;
+  edited_at?: string | null;
   reactions?: Record<string, string[]>;
 }
 

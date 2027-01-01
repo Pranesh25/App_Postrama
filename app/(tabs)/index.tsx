@@ -557,13 +557,13 @@ export default function FeedScreen() {
               onCardPress={() =>
                 router.push({
                   pathname: "/post/[postId]",
-                  params: { postId: item.id },
+                  params: { postId: item.slug || item.id },
                 })
               }
               onCommentPress={() =>
                 router.push({
                   pathname: "/post/[postId]",
-                  params: { postId: item.id },
+                  params: { postId: item.slug || item.id },
                 })
               }
               onAuthorPress={(username) =>

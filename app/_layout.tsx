@@ -108,7 +108,8 @@ function RootNavigator() {
       <Stack
         screenOptions={{
           headerShown: false,
-          animation: "none",
+          animation: Platform.OS === "web" ? "fade" : "slide_from_right",
+          animationDuration: 220,
           contentStyle: {
             backgroundColor: "#000000",
           },

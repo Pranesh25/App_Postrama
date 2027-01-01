@@ -1,6 +1,7 @@
 import React from "react";
 import { ActivityIndicator, Pressable, Text, type PressableProps } from "react-native";
 import { cn } from "@/lib/utils";
+import { triggerHaptic } from "@/lib/utils/haptics";
 
 type ButtonVariant = "default" | "secondary" | "outline" | "ghost" | "destructive";
 type ButtonSize = "sm" | "md" | "icon";
@@ -43,19 +44,37 @@ export function Button({
   disabled,
   className,
   textClassName,
+  onPress,
+  style,
   children,
   ...rest
 }: ButtonProps) {
   const isDisabled = disabled || loading;
+  const hasShadow = variant === "default" || variant === "secondary" || variant === "destructive";
 
   return (
     <Pressable
       disabled={isDisabled}
+      onPress={(e) => {
+        if (!isDisabled) triggerHaptic(variant === "default" ? "medium" : "light");
+        onPress?.(e);
+      }}
+      style={(state) => [
+        hasShadow && {
+          shadowColor: variant === "default" ? "#fa8231" : variant === "destructive" ? "#ef4444" : "#000000",
+          shadowOffset: { width: 0, height: state.pressed ? 1 : 4 },
+          shadowOpacity: variant === "default" ? 0.3 : 0.45,
+          shadowRadius: state.pressed ? 3 : 10,
+          elevation: state.pressed ? 1 : 4,
+          transform: [{ scale: state.pressed ? 0.96 : 1 }],
+        },
+        typeof style === "function" ? style(state) : style,
+      ]}
       className={cn(
         "flex-row items-center justify-center gap-2",
         VARIANT_BOX[variant],
         SIZE_BOX[size],
-        isDisabled ? "opacity-50" : "active:opacity-80",
+        isDisabled ? "opacity-50" : "active:opacity-90",
         className
       )}
       {...rest}

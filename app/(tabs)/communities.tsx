@@ -107,7 +107,7 @@ export default function CommunitiesScreen() {
       await queryClient.invalidateQueries({ queryKey: ["communities"] });
       router.push({
         pathname: "/community/[communityId]",
-        params: { communityId: created.id },
+        params: { communityId: created.slug || created.id },
       });
     } finally {
       setCreating(false);
@@ -259,7 +259,7 @@ export default function CommunitiesScreen() {
                 onPress={() =>
                   router.push({
                     pathname: "/community/[communityId]",
-                    params: { communityId: comm.id },
+                    params: { communityId: comm.slug || comm.id },
                   })
                 }
                 className={cn(

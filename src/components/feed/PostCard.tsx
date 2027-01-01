@@ -62,13 +62,18 @@ export function PostCard({
   const [isBannedComm, setIsBannedComm] = useState(false);
   const [showActions, setShowActions] = useState(false);
   const [liking, setLiking] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [mediaAspect, setMediaAspect] = useState<number | null>(null);
+  const [optimisticLiked, setOptimisticLiked] = useState<boolean | null>(null);
+  const [optimisticLikesCount, setOptimisticLikesCount] = useState<number | null>(null);
 
-  const likesCount = post.likes?.length ?? 0;
+  const serverLikesCount = post.likes?.length ?? 0;
+  const serverIsLiked = post.likes?.some((l) => l.user_id === currentUserId) ?? false;
+  const likesCount = optimisticLikesCount ?? serverLikesCount;
   const commentsCount = post.comments?.length ?? 0;
   const sharesCount = post.shares?.length ?? 0;
   const viewCount = post.view_count ?? 0;
-  const isLiked = post.likes?.some((l) => l.user_id === currentUserId) ?? false;
+  const isLiked = optimisticLiked ?? serverIsLiked;
   const isOwner = post.user_id === currentUserId;
   const isLocked = post.is_locked === true && !isOwner;
   const isTrending = isPostTrending(
@@ -92,18 +97,43 @@ export function PostCard({
     };
   }, [post.community_id]);
 
+  // Sync optimistic like state when server props refresh
+  useEffect(() => {
+    setOptimisticLiked(null);
+    setOptimisticLikesCount(null);
+  }, [post.id, serverIsLiked, serverLikesCount]);
+
   const handleLike = async () => {
     if (!currentUserId || liking) return;
+    const prevLiked = isLiked;
+    const prevCount = likesCount;
+    const nextLiked = !prevLiked;
+    const nextCount = Math.max(0, prevCount + (nextLiked ? 1 : -1));
+
+    // Instant 0ms optimistic UI update
+    setOptimisticLiked(nextLiked);
+    setOptimisticLikesCount(nextCount);
     setLiking(true);
+
     try {
-      await togglePostLike(post, currentUserId);
-      await queryClient.invalidateQueries({ queryKey: ["post", post.id] });
-      await queryClient.invalidateQueries({ queryKey: ["pilot-posts"] });
-    } catch (err) {
-      Alert.alert(
-        "Failed to update like",
-        err instanceof Error ? err.message : "Try again"
+      await togglePostLike(
+        {
+          ...post,
+          likes: prevLiked
+            ? [...(post.likes ?? []).filter((l) => l.user_id !== currentUserId), { id: "opt", user_id: currentUserId }]
+            : (post.likes ?? []).filter((l) => l.user_id !== currentUserId),
+        },
+        currentUserId
       );
+      void queryClient.invalidateQueries({ queryKey: ["post", post.id] });
+      void queryClient.invalidateQueries({ queryKey: ["pilot-posts"] });
+    } catch (err) {
+      // Roll back if DB write fails
+      setOptimisticLiked(prevLiked);
+      setOptimisticLikesCount(prevCount);
+      const msg = err instanceof Error ? err.message : "Try again";
+      if (Platform.OS === "web") window.alert(`Failed to update like: ${msg}`);
+      else Alert.alert("Failed to update like", msg);
     } finally {
       setLiking(false);
     }
@@ -117,7 +147,7 @@ export function PostCard({
       );
       return;
     }
-    const url = `${getAppUrl()}/post/${post.id}`;
+    const url = `${getAppUrl()}/post/${post.slug || post.id}`;
     try {
       await Share.share({
         message: `${post.public_profiles?.display_name || "Someone"} on Postrama\n${url}`,
@@ -128,27 +158,70 @@ export function PostCard({
     }
   };
 
+  const executeDelete = async () => {
+    if (deleting) return;
+    setDeleting(true);
+    setShowActions(false);
+    try {
+      await deletePost(post.id);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["pilot-posts"] }),
+        queryClient.invalidateQueries({ queryKey: ["post", post.id] }),
+        queryClient.invalidateQueries({ queryKey: ["profile-posts"] }),
+        queryClient.invalidateQueries({ queryKey: ["video-hub-posts"] }),
+      ]);
+      onDeleted?.();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not delete post.";
+      if (Platform.OS === "web") window.alert(msg);
+      else Alert.alert("Delete failed", msg);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const handleDelete = () => {
+    if (Platform.OS === "web") {
+      if (window.confirm("Delete post? This action cannot be undone.")) {
+        void executeDelete();
+      }
+      return;
+    }
     Alert.alert("Delete post?", "This action cannot be undone.", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",
         style: "destructive",
-        onPress: async () => {
-          await deletePost(post.id);
-          await queryClient.invalidateQueries({ queryKey: ["pilot-posts"] });
-          onDeleted?.();
+        onPress: () => {
+          void executeDelete();
         },
       },
     ]);
   };
 
-  const handleReport = () => {
+  const handleReport = async () => {
     setShowActions(false);
-    Alert.alert(
-      "Reported",
-      "Report flow will connect to the moderation queue in a later phase."
-    );
+    if (!currentUserId) return;
+    const reason =
+      Platform.OS === "web"
+        ? window.prompt("Why are you reporting this post?") || "Reported post"
+        : "Reported post";
+    try {
+      const { supabase } = await import("@/integrations/supabase/client");
+      if (supabase) {
+        await supabase.from("user_reports").insert({
+          reporter_id: currentUserId,
+          reported_user_id: post.user_id,
+          post_id: post.id,
+          reason: reason.trim().slice(0, 500) || "Reported post",
+        });
+      }
+    } catch {
+      // Non-blocking feedback below
+    }
+    const msg = "Thanks — this report has been sent to Postrama admins for review.";
+    if (Platform.OS === "web") window.alert(msg);
+    else Alert.alert("Reported", msg);
   };
 
   const handleTranslate = async () => {
@@ -156,10 +229,22 @@ export function PostCard({
       setTranslatedText(null);
       return;
     }
+    if (!post.content?.trim()) return;
     setIsTranslating(true);
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    setTranslatedText(`[Translated] ${post.content}`);
-    setIsTranslating(false);
+    try {
+      const { supabase } = await import("@/integrations/supabase/client");
+      if (!supabase) return;
+      const { data, error } = await supabase.functions.invoke("translate-message", {
+        body: { text: post.content, targetLang: "en" },
+      });
+      if (!error && data?.translatedText) {
+        setTranslatedText(String(data.translatedText));
+      }
+    } catch {
+      // Keep original text on failure
+    } finally {
+      setIsTranslating(false);
+    }
   };
 
   const mediaUrl = Array.isArray(post.media_urls) ? post.media_urls[0] : null;

@@ -51,6 +51,7 @@ type BlogTab = "all" | "following" | "mine";
 
 type ArticleRow = {
   id: string;
+  slug?: string | null;
   user_id: string;
   title: string;
   content: string;
@@ -117,7 +118,7 @@ export default function BlogScreen() {
         supabase
           .from("articles")
           .select(
-            "id, title, content, summary, cover_url, cover_image_url, status, read_time_minutes, published_at, created_at, user_id, tags"
+            "id, slug, title, content, summary, cover_url, cover_image_url, status, read_time_minutes, published_at, created_at, user_id, tags"
           )
           .eq("status", "published")
           .order("published_at", { ascending: false })
@@ -126,7 +127,7 @@ export default function BlogScreen() {
           ? supabase
               .from("articles")
               .select(
-                "id, title, content, summary, cover_url, cover_image_url, status, read_time_minutes, published_at, created_at, user_id, tags"
+                "id, slug, title, content, summary, cover_url, cover_image_url, status, read_time_minutes, published_at, created_at, user_id, tags"
               )
               .eq("user_id", userId)
               .order("updated_at", { ascending: false })
@@ -148,7 +149,7 @@ export default function BlogScreen() {
         const fRes = await supabase
           .from("articles")
           .select(
-            "id, title, content, summary, cover_url, cover_image_url, status, read_time_minutes, published_at, created_at, user_id, tags"
+            "id, slug, title, content, summary, cover_url, cover_image_url, status, read_time_minutes, published_at, created_at, user_id, tags"
           )
           .eq("status", "published")
           .in("user_id", followingIds)
@@ -187,6 +188,7 @@ export default function BlogScreen() {
 
       const mapRow = (r: any): ArticleRow => ({
         id: r.id,
+        slug: r.slug ?? null,
         user_id: r.user_id,
         title: r.title ?? "Untitled article",
         content: r.content ?? "",
@@ -534,7 +536,7 @@ export default function BlogScreen() {
                     onPress={() =>
                       router.push({
                         pathname: "/blog/[articleId]",
-                        params: { articleId: article.id },
+                        params: { articleId: article.slug || article.id },
                       })
                     }
                     style={({ pressed }) => [

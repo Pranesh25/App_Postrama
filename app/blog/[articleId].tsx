@@ -20,6 +20,7 @@ import { ShareVideoModal } from "@/components/video/ShareVideoModal";
 import { supabase } from "@/integrations/supabase/client";
 import { getAppUrl } from "@/lib/utils/appUrl";
 import { formatRelativeTime } from "@/lib/utils/postMetrics";
+import { isUuid } from "@/lib/seo";
 
 type FullArticle = {
   id: string;
@@ -198,12 +199,13 @@ export default function BlogArticleScreen() {
     queryKey: ["blog-article-v2", articleId],
     queryFn: async (): Promise<FullArticle | null> => {
       if (!supabase || !articleId) return null;
+      const lookupCol = isUuid(articleId) ? "id" : "slug";
       const { data: row, error } = await supabase
         .from("articles")
         .select(
-          "id, user_id, title, content, cover_url, cover_image_url, tags, read_time_minutes, published_at, created_at"
+          "id, slug, user_id, title, content, cover_url, cover_image_url, tags, read_time_minutes, published_at, created_at"
         )
-        .eq("id", articleId)
+        .eq(lookupCol, articleId)
         .maybeSingle();
       if (error || !row) return null;
 

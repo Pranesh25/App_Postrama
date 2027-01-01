@@ -2,19 +2,31 @@ import React, { useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   Pressable,
   Text,
   TextInput,
   View,
 } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronUp, Reply, Send, Trash2, X } from "lucide-react-native";
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Pencil,
+  Reply,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react-native";
 import { Avatar } from "@/components/ui/Avatar";
 import { RichText } from "@/components/shared/RichText";
+import { supabase } from "@/integrations/supabase/client";
 import {
   createComment,
   deleteComment,
   fetchComments,
+  updateComment,
 } from "@/lib/data/postRepository";
 import type { CommentItem } from "@/lib/data/types";
 import { formatRelativeTime } from "@/lib/utils/postMetrics";
@@ -25,9 +37,19 @@ interface CommentsSectionProps {
   currentUserId: string;
 }
 
+type MentionCandidate = {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string | null;
+};
+
 /**
- * Ported 1-to-1 from the threaded comment logic in
- * twttr-clone-central/src/components/feed/PostDetailDialog.tsx.
+ * Threaded comments with:
+ * - Reply threads + counts
+ * - Edit comment inline + "(edited)" hint
+ * - Delete comment working on both web (window.confirm) and mobile (Alert.alert)
+ * - Live @mention autocomplete
  */
 export function CommentsSection({ postId, currentUserId }: CommentsSectionProps) {
   const queryClient = useQueryClient();
@@ -40,6 +62,44 @@ export function CommentsSection({ postId, currentUserId }: CommentsSectionProps)
   const [expandedReplies, setExpandedReplies] = useState<Set<string>>(
     () => new Set()
   );
+
+  // Edit state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Live @mention query derived from trailing "@token"
+  const mentionQuery = useMemo(() => {
+    const m = comment.match(/(?:^|\s)@([a-zA-Z0-9_]{1,24})$/);
+    return m ? m[1] : null;
+  }, [comment]);
+
+  const { data: mentionUsers = [] } = useQuery({
+    queryKey: ["mention-search", mentionQuery],
+    queryFn: async (): Promise<MentionCandidate[]> => {
+      if (!supabase || !mentionQuery) return [];
+      const { data } = await supabase
+        .from("public_profiles")
+        .select("id, username, display_name, avatar_url")
+        .ilike("username", `${mentionQuery}%`)
+        .limit(5);
+      return (data ?? []).map((p) => ({
+        id: p.id!,
+        username: p.username ?? "member",
+        display_name: p.display_name ?? p.username ?? "Member",
+        avatar_url: p.avatar_url ?? null,
+      }));
+    },
+    enabled: Boolean(mentionQuery),
+  });
+
+  const insertMention = (username: string) => {
+    setComment((prev) =>
+      prev.replace(/(?:^|\s)@([a-zA-Z0-9_]{1,24})$/, (match) =>
+        match.startsWith(" ") ? ` @${username} ` : `@${username} `
+      )
+    );
+  };
 
   const { data: result, isLoading } = useQuery({
     queryKey: ["post-comments", postId],
@@ -98,27 +158,61 @@ export function CommentsSection({ postId, currentUserId }: CommentsSectionProps)
       await queryClient.invalidateQueries({ queryKey: ["post", postId] });
       await queryClient.invalidateQueries({ queryKey: ["pilot-posts"] });
     } catch (err) {
-      Alert.alert(
-        "Failed to comment",
-        err instanceof Error ? err.message : "Try again"
-      );
+      const msg = err instanceof Error ? err.message : "Try again";
+      if (Platform.OS === "web") window.alert(`Failed to comment: ${msg}`);
+      else Alert.alert("Failed to comment", msg);
     } finally {
       setSubmitting(false);
     }
   };
 
+  const handleSaveEdit = async (commentId: string) => {
+    const trimmed = editingText.trim();
+    if (!trimmed || savingEdit) return;
+    setSavingEdit(true);
+    try {
+      await updateComment(commentId, trimmed);
+      setEditingId(null);
+      setEditingText("");
+      await queryClient.invalidateQueries({ queryKey: ["post-comments", postId] });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not update comment.";
+      if (Platform.OS === "web") window.alert(msg);
+      else Alert.alert("Update failed", msg);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const executeDelete = async (commentId: string) => {
+    try {
+      await deleteComment(commentId, postId);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["post-comments", postId] }),
+        queryClient.invalidateQueries({ queryKey: ["post", postId] }),
+        queryClient.invalidateQueries({ queryKey: ["pilot-posts"] }),
+      ]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not delete comment.";
+      if (Platform.OS === "web") window.alert(msg);
+      else Alert.alert("Delete failed", msg);
+    }
+  };
+
   const handleDelete = (commentId: string) => {
+    if (Platform.OS === "web") {
+      if (window.confirm("Delete comment? This removes the comment and its replies.")) {
+        void executeDelete(commentId);
+      }
+      return;
+    }
     Alert.alert("Delete comment?", "This removes the comment and its replies.", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",
         style: "destructive",
-        onPress: async () => {
-          await deleteComment(commentId, postId);
-          await queryClient.invalidateQueries({
-            queryKey: ["post-comments", postId],
-          });
-          await queryClient.invalidateQueries({ queryKey: ["post", postId] });
+        onPress: () => {
+          void executeDelete(commentId);
         },
       },
     ]);
@@ -128,6 +222,8 @@ export function CommentsSection({ postId, currentUserId }: CommentsSectionProps)
     const replies = repliesMap.get(item.id) ?? [];
     const isExpanded = expandedReplies.has(item.id);
     const isAuthor = item.user_id === currentUserId;
+    const isEditing = editingId === item.id;
+    const wasEdited = Boolean(item.edited_at);
 
     return (
       <View
@@ -155,22 +251,59 @@ export function CommentsSection({ postId, currentUserId }: CommentsSectionProps)
               <Text className="text-xs text-muted-foreground dark:text-muted-foreground-dark">
                 @{item.public_profiles?.username || "member"} ·{" "}
                 {formatRelativeTime(item.created_at)}
+                {wasEdited ? " · edited" : ""}
               </Text>
             </View>
 
-            <View className="mt-1">
-              <RichText text={item.content} className="text-sm leading-5" />
-            </View>
+            {isEditing ? (
+              <View className="mt-2 gap-2">
+                <TextInput
+                  value={editingText}
+                  onChangeText={setEditingText}
+                  multiline
+                  autoFocus
+                  className="rounded-xl border border-primary/50 bg-secondary/40 dark:bg-secondary-dark px-3 py-2 text-sm text-foreground dark:text-foreground-dark"
+                />
+                <View className="flex-row items-center gap-2">
+                  <Pressable
+                    onPress={() => void handleSaveEdit(item.id)}
+                    disabled={savingEdit || !editingText.trim()}
+                    className="flex-row items-center gap-1 rounded-lg bg-primary px-3 py-1.5 active:opacity-80"
+                  >
+                    <Check size={13} color="#000000" />
+                    <Text className="text-xs font-bold text-black">
+                      {savingEdit ? "Saving..." : "Save"}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      setEditingId(null);
+                      setEditingText("");
+                    }}
+                    className="rounded-lg border border-border dark:border-border-dark px-3 py-1.5 active:opacity-80"
+                  >
+                    <Text className="text-xs font-medium text-muted-foreground dark:text-muted-foreground-dark">
+                      Cancel
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <View className="mt-1">
+                <RichText text={item.content} className="text-sm leading-5" />
+              </View>
+            )}
 
             <View className="mt-2 flex-row items-center gap-4">
               {!isReply && (
                 <Pressable
-                  onPress={() =>
-                    setReplyingTo({
-                      id: item.id,
-                      username: item.public_profiles?.username || "member",
-                    })
-                  }
+                  onPress={() => {
+                    const handle = item.public_profiles?.username || "member";
+                    setReplyingTo({ id: item.id, username: handle });
+                    setComment((prev) =>
+                      prev.trim() ? prev : `@${handle} `
+                    );
+                  }}
                   className="flex-row items-center gap-1 active:opacity-70"
                 >
                   <Reply size={13} color="#64748b" />
@@ -197,13 +330,27 @@ export function CommentsSection({ postId, currentUserId }: CommentsSectionProps)
                 </Pressable>
               )}
 
-              {isAuthor && (
-                <Pressable
-                  onPress={() => handleDelete(item.id)}
-                  className="ml-auto flex-row items-center gap-1 active:opacity-70"
-                >
-                  <Trash2 size={13} color="#ef4444" />
-                </Pressable>
+              {isAuthor && !isEditing && (
+                <View className="ml-auto flex-row items-center gap-3">
+                  <Pressable
+                    onPress={() => {
+                      setEditingId(item.id);
+                      setEditingText(item.content);
+                    }}
+                    className="flex-row items-center gap-1 active:opacity-70"
+                  >
+                    <Pencil size={12.5} color="#9e9890" />
+                    <Text className="text-xs text-muted-foreground dark:text-muted-foreground-dark">
+                      Edit
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => handleDelete(item.id)}
+                    className="flex-row items-center gap-1 active:opacity-70"
+                  >
+                    <Trash2 size={13} color="#ef4444" />
+                  </Pressable>
+                </View>
               )}
             </View>
 
@@ -235,6 +382,27 @@ export function CommentsSection({ postId, currentUserId }: CommentsSectionProps)
           </View>
         )}
 
+        {/* @mention autocomplete dropdown */}
+        {mentionQuery && mentionUsers.length > 0 && (
+          <View className="mb-2 rounded-xl border border-border dark:border-border-dark bg-card dark:bg-card-dark p-1.5">
+            {mentionUsers.map((u) => (
+              <Pressable
+                key={u.id}
+                onPress={() => insertMention(u.username)}
+                className="flex-row items-center gap-2 rounded-lg px-2.5 py-2 active:bg-muted dark:active:bg-muted-dark"
+              >
+                <Avatar size="xs" src={u.avatar_url} fallback={u.display_name} />
+                <Text className="text-xs font-semibold text-foreground dark:text-foreground-dark">
+                  {u.display_name}
+                </Text>
+                <Text className="text-xs text-muted-foreground dark:text-muted-foreground-dark">
+                  @{u.username}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+
         <View className="flex-row items-end gap-2">
           <TextInput
             value={comment}
@@ -242,7 +410,7 @@ export function CommentsSection({ postId, currentUserId }: CommentsSectionProps)
             placeholder={
               replyingTo
                 ? `Reply to @${replyingTo.username}...`
-                : "Write a comment..."
+                : "Write a comment... (type @ to mention)"
             }
             placeholderTextColor="#94a3b8"
             multiline

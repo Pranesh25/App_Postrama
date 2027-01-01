@@ -58,6 +58,13 @@ export default function PostDetailScreen() {
     }
   }, [post?.id, currentUserId]);
 
+  useEffect(() => {
+    if (Platform.OS === "web" && typeof document !== "undefined" && post) {
+      const heading = post.title?.trim() || post.content?.slice(0, 60)?.trim() || "Post";
+      document.title = `${heading} | Postrama`;
+    }
+  }, [post]);
+
   const handleBack = () => {
     if (router.canGoBack()) {
       router.back();

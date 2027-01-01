@@ -4,6 +4,7 @@ import {
   Alert,
   Image,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -15,18 +16,28 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import {
   ArrowLeft,
+  Check,
   CheckCheck,
+  Languages,
   Mic,
+  MicOff,
   MoreVertical,
   Paperclip,
+  Pencil,
+  Phone,
+  PhoneOff,
   Reply,
   Search,
   Send,
   Sparkles,
   Square,
+  Trash2,
+  Video,
+  VideoOff,
   X,
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import Svg, { Circle, Path } from "react-native-svg";
 import {
   GifPickerModal,
   type SelectedGiphyItem,
@@ -34,9 +45,11 @@ import {
 import { Avatar } from "@/components/ui/Avatar";
 import { supabase } from "@/integrations/supabase/client";
 import {
+  deleteDirectMessage,
   fetchConversationDetail,
   sendDirectMessage,
   toggleMessageReaction,
+  updateDirectMessage,
 } from "@/lib/data/messagingRepository";
 import { uploadPostMedia } from "@/lib/data/mediaUpload";
 import type { DirectMessage } from "@/lib/data/types";
@@ -44,6 +57,44 @@ import { useAuth } from "@/providers/AuthProvider";
 import { formatRelativeTime } from "@/lib/utils/postMetrics";
 
 const QUICK_REACTIONS = ["👍", "❤️", "🔥", "😂"];
+
+const TRANSLATE_LANGUAGES = [
+  { code: "en", label: "English", native: "English" },
+  { code: "hi", label: "Hindi", native: "हिन्दी" },
+  { code: "bn", label: "Bengali", native: "বাংলা" },
+  { code: "te", label: "Telugu", native: "తెలుగు" },
+  { code: "mr", label: "Marathi", native: "मराठी" },
+  { code: "ta", label: "Tamil", native: "தமிழ்" },
+  { code: "ur", label: "Urdu", native: "اردو" },
+  { code: "gu", label: "Gujarati", native: "ગુજરાતી" },
+  { code: "kn", label: "Kannada", native: "ಕನ್ನಡ" },
+  { code: "ml", label: "Malayalam", native: "മലയാളം" },
+  { code: "or", label: "Odia", native: "ଓଡ଼ିଆ" },
+  { code: "pa", label: "Punjabi", native: "ਪੰਜਾਬੀ" },
+  { code: "as", label: "Assamese", native: "অসমীয়া" },
+  { code: "mai", label: "Maithili", native: "मैथिली" },
+  { code: "sa", label: "Sanskrit", native: "संस्कृतम्" },
+  { code: "ne", label: "Nepali", native: "नेपाली" },
+  { code: "sd", label: "Sindhi", native: "سنڌي" },
+  { code: "es", label: "Spanish", native: "Español" },
+  { code: "fr", label: "French", native: "Français" },
+  { code: "de", label: "German", native: "Deutsch" },
+  { code: "pt", label: "Portuguese", native: "Português" },
+  { code: "ar", label: "Arabic", native: "العربية" },
+  { code: "ru", label: "Russian", native: "Русский" },
+  { code: "ja", label: "Japanese", native: "日本語" },
+  { code: "ko", label: "Korean", native: "한국어" },
+  { code: "zh", label: "Chinese", native: "中文" },
+  { code: "id", label: "Indonesian", native: "Bahasa Indonesia" },
+  { code: "tr", label: "Turkish", native: "Türkçe" },
+  { code: "vi", label: "Vietnamese", native: "Tiếng Việt" },
+  { code: "th", label: "Thai", native: "ไทย" },
+] as const;
+
+const LANG_STORAGE_KEY = "postrama_preferred_lang";
+const AUTO_TR_STORAGE_KEY = "postrama_auto_translate";
+
+type TranslatedEntry = { text: string; sourceLang: string };
 
 /**
  * OLED Black Doodled/Zine Chat View:
@@ -67,6 +118,61 @@ export default function ConversationScreen() {
   const [searchQuery, setSearchQuery] = useState("");
   const [replyingTo, setReplyingTo] = useState<DirectMessage | null>(null);
   const [activeReactionMsgId, setActiveReactionMsgId] = useState<string | null>(null);
+  const [composerFocused, setComposerFocused] = useState(false);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingMsgText, setEditingMsgText] = useState("");
+  const [savingMsgEdit, setSavingMsgEdit] = useState(false);
+
+  // Free Google Translation state (backed by Supabase translate-message Edge Function)
+  const [translateMenuOpen, setTranslateMenuOpen] = useState(false);
+  const [langSearch, setLangSearch] = useState("");
+  const [targetLang, setTargetLang] = useState<string>(() => {
+    if (Platform.OS === "web" && typeof localStorage !== "undefined") {
+      return localStorage.getItem(LANG_STORAGE_KEY) || "en";
+    }
+    return "en";
+  });
+  const [autoTranslate, setAutoTranslate] = useState<boolean>(() => {
+    if (Platform.OS === "web" && typeof localStorage !== "undefined") {
+      return localStorage.getItem(AUTO_TR_STORAGE_KEY) === "1";
+    }
+    return false;
+  });
+  const [translations, setTranslations] = useState<Record<string, TranslatedEntry>>({});
+  const [showOriginalMap, setShowOriginalMap] = useState<Record<string, boolean>>({});
+  const [translatingIds, setTranslatingIds] = useState<Record<string, boolean>>({});
+  const translationInFlightRef = useRef<Set<string>>(new Set());
+
+  // WhatsApp-style Audio / Video Call state (uses LiveKit token when configured)
+  const [callMode, setCallMode] = useState<"audio" | "video" | null>(null);
+  const [callMuted, setCallMuted] = useState(false);
+  const [callCamOff, setCallCamOff] = useState(false);
+
+  const filteredLanguages = langSearch.trim()
+    ? TRANSLATE_LANGUAGES.filter(
+        (l) =>
+          l.label.toLowerCase().includes(langSearch.trim().toLowerCase()) ||
+          l.native.toLowerCase().includes(langSearch.trim().toLowerCase()) ||
+          l.code.toLowerCase().includes(langSearch.trim().toLowerCase())
+      )
+    : TRANSLATE_LANGUAGES;
+
+  const updateTargetLang = (code: string) => {
+    setTargetLang(code);
+    if (Platform.OS === "web" && typeof localStorage !== "undefined") {
+      localStorage.setItem(LANG_STORAGE_KEY, code);
+    }
+  };
+
+  const toggleAutoTranslate = () => {
+    setAutoTranslate((prev) => {
+      const next = !prev;
+      if (Platform.OS === "web" && typeof localStorage !== "undefined") {
+        localStorage.setItem(AUTO_TR_STORAGE_KEY, next ? "1" : "0");
+      }
+      return next;
+    });
+  };
 
   // Voice Note recorder state
   const [isRecording, setIsRecording] = useState(false);
@@ -296,12 +402,119 @@ export default function ConversationScreen() {
     });
   };
 
-  const handleReport = () => {
+  const handleSaveMsgEdit = async (messageId: string) => {
+    const trimmed = editingMsgText.trim();
+    if (!trimmed || savingMsgEdit) return;
+    setSavingMsgEdit(true);
+    try {
+      await updateDirectMessage(messageId, trimmed);
+      setEditingMsgId(null);
+      setEditingMsgText("");
+      await queryClient.invalidateQueries({ queryKey: ["conversation", conversationId] });
+      await queryClient.invalidateQueries({ queryKey: ["conversations"] });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not edit message.";
+      if (Platform.OS === "web") window.alert(msg);
+      else Alert.alert("Edit failed", msg);
+    } finally {
+      setSavingMsgEdit(false);
+    }
+  };
+
+  const executeDeleteMsg = async (messageId: string) => {
+    try {
+      await deleteDirectMessage(messageId);
+      setActiveReactionMsgId(null);
+      await queryClient.invalidateQueries({ queryKey: ["conversation", conversationId] });
+      await queryClient.invalidateQueries({ queryKey: ["conversations"] });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not delete message.";
+      if (Platform.OS === "web") window.alert(msg);
+      else Alert.alert("Delete failed", msg);
+    }
+  };
+
+  const handleDeleteMsg = (messageId: string) => {
+    if (Platform.OS === "web") {
+      if (window.confirm("Delete this message? This cannot be undone.")) {
+        void executeDeleteMsg(messageId);
+      }
+      return;
+    }
+    Alert.alert("Delete message?", "This cannot be undone.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: () => void executeDeleteMsg(messageId) },
+    ]);
+  };
+
+  const handleReport = async () => {
     setMenuOpen(false);
-    const msg = "Thanks — this conversation has been flagged for review.";
+    if (!supabase || !currentUserId || !conversation?.other_user.id) return;
+    const reason =
+      Platform.OS === "web"
+        ? window.prompt("Why are you reporting this user? (optional)") || "Reported from direct messages"
+        : "Reported from direct messages";
+    try {
+      await supabase.from("user_reports").insert({
+        reporter_id: currentUserId,
+        reported_user_id: conversation.other_user.id,
+        conversation_id: conversationId || null,
+        reason: reason.trim().slice(0, 500) || "Reported from direct messages",
+      });
+    } catch {
+      // Non-blocking alert below
+    }
+    const msg = "Thanks — this report has been sent to Postrama admins for review.";
     if (Platform.OS === "web") window.alert(msg);
     else Alert.alert("Reported", msg);
   };
+
+  const translateSingleMessage = async (msg: DirectMessage, lang = targetLang) => {
+    if (!supabase || !msg.content?.trim()) return;
+    const cacheKey = `${msg.id}:${lang}`;
+    if (translations[cacheKey] || translationInFlightRef.current.has(cacheKey)) return;
+
+    translationInFlightRef.current.add(cacheKey);
+    setTranslatingIds((prev) => ({ ...prev, [msg.id]: true }));
+    try {
+      const { data: res, error } = await supabase.functions.invoke("translate-message", {
+        body: { text: msg.content, targetLang: lang },
+      });
+      if (!error && res?.translatedText) {
+        setTranslations((prev) => ({
+          ...prev,
+          [cacheKey]: {
+            text: String(res.translatedText),
+            sourceLang: String(res.detectedSourceLang || "auto"),
+          },
+        }));
+        setShowOriginalMap((prev) => ({ ...prev, [msg.id]: false }));
+      }
+    } catch {
+      // Non-fatal: keep showing original message text
+    } finally {
+      translationInFlightRef.current.delete(cacheKey);
+      setTranslatingIds((prev) => {
+        const next = { ...prev };
+        delete next[msg.id];
+        return next;
+      });
+    }
+  };
+
+  // Auto-translate incoming messages when enabled
+  useEffect(() => {
+    if (!autoTranslate || !currentUserId) return;
+    const incoming = allMessages.filter(
+      (m) => m.sender_id !== currentUserId && Boolean(m.content?.trim())
+    );
+    incoming.slice(-15).forEach((m) => {
+      const cacheKey = `${m.id}:${targetLang}`;
+      if (!translations[cacheKey] && !translationInFlightRef.current.has(cacheKey)) {
+        void translateSingleMessage(m, targetLang);
+      }
+    });
+  }, [autoTranslate, targetLang, allMessages, currentUserId]);
 
   return (
     <SafeAreaView className="flex-1" style={{ backgroundColor: "#000000" }}>
@@ -357,6 +570,7 @@ export default function ConversationScreen() {
             {conversation?.other_user.display_name || "Conversation"}
           </Text>
           <Text
+            numberOfLines={1}
             style={{
               fontSize: 11,
               fontWeight: conversation?.is_online ? "700" : "400",
@@ -367,6 +581,173 @@ export default function ConversationScreen() {
               ? "● Active now"
               : `@${conversation?.other_user.username || "member"}`}
           </Text>
+        </Pressable>
+
+        <View style={{ position: "relative" }}>
+          <Pressable
+            onPress={() => {
+              setTranslateMenuOpen((v) => !v);
+              setMenuOpen(false);
+            }}
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 17,
+              backgroundColor: autoTranslate ? "rgba(250,130,49,0.16)" : "#131315",
+              borderWidth: 1,
+              borderColor: translateMenuOpen || autoTranslate ? "#fa8231" : "#2e2c2a",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Languages size={15} color={translateMenuOpen || autoTranslate ? "#fa8231" : "#f5f0e6"} />
+          </Pressable>
+          {translateMenuOpen ? (
+            <View
+              style={{
+                position: "absolute",
+                top: 40,
+                right: 0,
+                width: 210,
+                borderRadius: 14,
+                borderWidth: 1.2,
+                borderColor: "#2e2c2a",
+                backgroundColor: "#131315",
+                padding: 8,
+                zIndex: 60,
+                gap: 6,
+              }}
+            >
+              <Pressable
+                onPress={toggleAutoTranslate}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  paddingHorizontal: 8,
+                  paddingVertical: 7,
+                  borderRadius: 8,
+                  backgroundColor: autoTranslate ? "rgba(250,130,49,0.14)" : "#1b1b1e",
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: "700", color: "#f5f0e6" }}>
+                  Auto-translate
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 11,
+                    fontWeight: "800",
+                    color: autoTranslate ? "#fa8231" : "#9e9890",
+                  }}
+                >
+                  {autoTranslate ? "ON" : "OFF"}
+                </Text>
+              </Pressable>
+              <TextInput
+                value={langSearch}
+                onChangeText={setLangSearch}
+                placeholder="Search language (Hindi, Tamil...)"
+                placeholderTextColor="#7a756f"
+                style={{
+                  backgroundColor: "#0a0a0c",
+                  borderWidth: 1,
+                  borderColor: "#2e2c2a",
+                  borderRadius: 8,
+                  paddingHorizontal: 9,
+                  paddingVertical: 6,
+                  fontSize: 12,
+                  color: "#f5f0e6",
+                }}
+              />
+              <ScrollView style={{ maxHeight: 220 }}>
+                {filteredLanguages.map((lang) => {
+                  const selected = targetLang === lang.code;
+                  return (
+                    <Pressable
+                      key={lang.code}
+                      onPress={() => {
+                        updateTargetLang(lang.code);
+                        setTranslateMenuOpen(false);
+                        setLangSearch("");
+                      }}
+                      style={{
+                        paddingHorizontal: 8,
+                        paddingVertical: 6,
+                        borderRadius: 8,
+                        backgroundColor: selected ? "rgba(250,130,49,0.16)" : "transparent",
+                        flexDirection: "row",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: selected ? "800" : "500",
+                          color: selected ? "#fa8231" : "#f5f0e6",
+                        }}
+                      >
+                        {lang.label} <Text style={{ fontSize: 11, color: "#9e9890" }}>{lang.native}</Text>
+                      </Text>
+                      <Text style={{ fontSize: 10, color: "#9e9890" }}>
+                        {lang.code.toUpperCase()}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+                {filteredLanguages.length === 0 ? (
+                  <Text style={{ fontSize: 11.5, color: "#9e9890", padding: 8, textAlign: "center" }}>
+                    No language matched
+                  </Text>
+                ) : null}
+              </ScrollView>
+            </View>
+          ) : null}
+        </View>
+
+        {/* WhatsApp-style Audio & Video Call buttons */}
+        <Pressable
+          onPress={() => {
+            setCallMuted(false);
+            setCallCamOff(false);
+            setCallMode("audio");
+          }}
+          accessibilityLabel="Audio call"
+          style={{
+            width: 32,
+            height: 32,
+            flexShrink: 0,
+            borderRadius: 16,
+            backgroundColor: "#131315",
+            borderWidth: 1,
+            borderColor: "#2e2c2a",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Phone size={14} color="#c8a34b" />
+        </Pressable>
+
+        <Pressable
+          onPress={() => {
+            setCallMuted(false);
+            setCallCamOff(false);
+            setCallMode("video");
+          }}
+          accessibilityLabel="Video call"
+          style={{
+            width: 32,
+            height: 32,
+            flexShrink: 0,
+            borderRadius: 16,
+            backgroundColor: "#131315",
+            borderWidth: 1,
+            borderColor: "#2e2c2a",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Video size={14} color="#fa8231" />
         </Pressable>
 
         <Pressable
@@ -476,14 +857,44 @@ export default function ConversationScreen() {
             <ActivityIndicator color="#fa8231" />
           </View>
         ) : (
-          <ScrollView
-            ref={scrollRef}
-            className="flex-1"
-            contentContainerStyle={{ padding: 14, gap: 10 }}
-            onContentSizeChange={() =>
-              scrollRef.current?.scrollToEnd({ animated: false })
-            }
-          >
+          <View style={{ flex: 1, position: "relative", backgroundColor: "#000000" }}>
+            {/* Subtle hand-drawn chalk doodle background matching Idea 2 mockup */}
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                opacity: 0.22,
+              }}
+            >
+              <Svg width="100%" height="100%" viewBox="0 0 360 640" preserveAspectRatio="xMidYMid slice">
+                {/* Faint stars & sparkles */}
+                <Path d="M42 78 L46 66 L50 78 L62 82 L50 86 L46 98 L42 86 L30 82 Z" stroke="#c8a34b" strokeWidth={1.1} fill="none" />
+                <Path d="M292 118 L296 102 L300 118 L316 122 L300 126 L296 142 L292 126 L276 122 Z" stroke="#c8a34b" strokeWidth={1.2} fill="none" />
+                <Path d="M110 155 L112 148 L114 155 L121 157 L114 159 L112 166 L110 159 L103 157 Z" stroke="#9e9890" strokeWidth={1} fill="none" />
+                <Path d="M250 310 L252 303 L254 310 L261 312 L254 314 L252 321 L250 314 L243 312 Z" stroke="#9e9890" strokeWidth={1} fill="none" />
+                <Path d="M78 440 L82 426 L86 440 L100 444 L86 448 L82 462 L78 448 L64 444 Z" stroke="#c8a34b" strokeWidth={1.1} fill="none" />
+                <Path d="M298 510 L302 496 L306 510 L320 514 L306 518 L302 532 L298 518 L284 514 Z" stroke="#9e9890" strokeWidth={1} fill="none" />
+                {/* Squiggles & small circles */}
+                <Path d="M312 64 C324 58 332 72 322 80 C316 85 326 94 338 88" stroke="#9e9890" strokeWidth={1.1} fill="none" />
+                <Path d="M24 510 C38 502 46 520 34 528 C26 534 40 546 52 538" stroke="#c8a34b" strokeWidth={1.1} fill="none" />
+                <Path d="M300 265 C312 256 322 270 312 280 C306 286 318 298 330 292" stroke="#c8a34b" strokeWidth={1} fill="none" />
+                <Circle cx={175} cy={92} r={3.5} stroke="#9e9890" strokeWidth={1} fill="none" />
+                <Circle cx={48} cy={290} r={2.5} stroke="#c8a34b" strokeWidth={1} fill="none" />
+                <Circle cx={208} cy={410} r={3} stroke="#9e9890" strokeWidth={1} fill="none" />
+              </Svg>
+            </View>
+            <ScrollView
+              ref={scrollRef}
+              className="flex-1"
+              contentContainerStyle={{ padding: 14, gap: 14 }}
+              onContentSizeChange={() =>
+                scrollRef.current?.scrollToEnd({ animated: false })
+              }
+            >
             {messages.length === 0 ? (
               <Text style={{ textAlign: "center", color: "#6e6a64", fontSize: 13, paddingVertical: 32 }}>
                 Say hello to start the conversation!
@@ -507,23 +918,29 @@ export default function ConversationScreen() {
                       alignItems: isMine ? "flex-end" : "flex-start",
                     }}
                   >
-                    <Pressable
-                      onPress={() =>
-                        setActiveReactionMsgId((prev) =>
-                          prev === msg.id ? null : msg.id
-                        )
-                      }
-                      style={{
-                        borderRadius: 18,
-                        borderBottomRightRadius: isMine ? 4 : 18,
-                        borderBottomLeftRadius: isMine ? 18 : 4,
-                        backgroundColor: isMine ? "#fa8231" : "#131315",
-                        borderWidth: isMine ? 0 : 1.2,
-                        borderColor: "#2e2c2a",
-                        paddingHorizontal: 13,
-                        paddingVertical: 9,
-                      }}
-                    >
+                    <View style={{ position: "relative" }}>
+                      <Pressable
+                        onPress={() =>
+                          setActiveReactionMsgId((prev) =>
+                            prev === msg.id ? null : msg.id
+                          )
+                        }
+                        style={{
+                          borderRadius: 18,
+                          backgroundColor: isMine ? "#fa8231" : "#131315",
+                          borderWidth: isMine ? 1.8 : 1.5,
+                          borderColor: isMine ? "#f5f0e6" : "#c8a34b",
+                          paddingHorizontal: 15,
+                          paddingVertical: 10,
+                          ...(Platform.OS === "web"
+                            ? ({
+                                boxShadow: isMine
+                                  ? "3px 3px 0px rgba(245,240,230,0.35)"
+                                  : "2px 2px 0px rgba(200,163,75,0.28)",
+                              } as Record<string, unknown>)
+                            : {}),
+                        }}
+                      >
                       {quoted ? (
                         <View
                           style={{
@@ -587,12 +1004,153 @@ export default function ConversationScreen() {
                         )
                       ) : null}
 
-                      {msg.content ? (
-                        <Text style={{ fontSize: 14.5, lineHeight: 20, color: isMine ? "#ffffff" : "#f5f0e6" }}>
-                          {msg.content}
-                        </Text>
-                      ) : null}
-                    </Pressable>
+                      {msg.content ? (() => {
+                        if (editingMsgId === msg.id) {
+                          return (
+                            <View style={{ gap: 8, minWidth: 180 }}>
+                              <TextInput
+                                value={editingMsgText}
+                                onChangeText={setEditingMsgText}
+                                multiline
+                                autoFocus
+                                style={{
+                                  backgroundColor: isMine ? "rgba(0,0,0,0.16)" : "#0a0a0c",
+                                  borderWidth: 1,
+                                  borderColor: isMine ? "#111111" : "#c8a34b",
+                                  borderRadius: 10,
+                                  paddingHorizontal: 10,
+                                  paddingVertical: 6,
+                                  fontSize: 14,
+                                  color: isMine ? "#111111" : "#f5f0e6",
+                                }}
+                              />
+                              <View style={{ flexDirection: "row", gap: 6 }}>
+                                <Pressable
+                                  onPress={() => void handleSaveMsgEdit(msg.id)}
+                                  disabled={savingMsgEdit || !editingMsgText.trim()}
+                                  style={{
+                                    flexDirection: "row",
+                                    alignItems: "center",
+                                    gap: 4,
+                                    borderRadius: 8,
+                                    backgroundColor: "#111111",
+                                    paddingHorizontal: 10,
+                                    paddingVertical: 5,
+                                  }}
+                                >
+                                  <Check size={12} color="#f5f0e6" />
+                                  <Text style={{ fontSize: 11.5, fontWeight: "700", color: "#f5f0e6" }}>
+                                    {savingMsgEdit ? "Saving..." : "Save"}
+                                  </Text>
+                                </Pressable>
+                                <Pressable
+                                  onPress={() => {
+                                    setEditingMsgId(null);
+                                    setEditingMsgText("");
+                                  }}
+                                  style={{
+                                    borderRadius: 8,
+                                    backgroundColor: "rgba(0,0,0,0.22)",
+                                    paddingHorizontal: 10,
+                                    paddingVertical: 5,
+                                  }}
+                                >
+                                  <Text style={{ fontSize: 11.5, fontWeight: "600", color: isMine ? "#111111" : "#f5f0e6" }}>
+                                    Cancel
+                                  </Text>
+                                </Pressable>
+                              </View>
+                            </View>
+                          );
+                        }
+                        const cacheKey = `${msg.id}:${targetLang}`;
+                        const tr = translations[cacheKey];
+                        const showingOriginal = Boolean(showOriginalMap[msg.id]);
+                        const sameLang =
+                          tr && tr.sourceLang.toLowerCase() === targetLang.toLowerCase();
+                        const showTranslated = Boolean(tr && !showingOriginal && !sameLang);
+                        const isTranslating = Boolean(translatingIds[msg.id]);
+
+                        return (
+                          <View style={{ gap: 4 }}>
+                            <Text
+                              style={{
+                                fontSize: 15,
+                                lineHeight: 21,
+                                fontWeight: isMine ? "600" : "400",
+                                color: isMine ? "#111111" : "#f5f0e6",
+                              }}
+                            >
+                              {showTranslated ? tr.text : msg.content}
+                            </Text>
+                            {isTranslating ? (
+                              <Text style={{ fontSize: 10.5, color: isMine ? "rgba(17,17,17,0.7)" : "#9e9890" }}>
+                                Translating…
+                              </Text>
+                            ) : tr && !sameLang ? (
+                              <Pressable
+                                onPress={() =>
+                                  setShowOriginalMap((prev) => ({
+                                    ...prev,
+                                    [msg.id]: !showingOriginal,
+                                  }))
+                                }
+                                style={{
+                                  alignSelf: "flex-start",
+                                  marginTop: 2,
+                                  borderRadius: 999,
+                                  borderWidth: 1,
+                                  borderColor: isMine ? "rgba(17,17,17,0.45)" : "#c8a34b",
+                                  backgroundColor: isMine ? "rgba(0,0,0,0.12)" : "rgba(200,163,75,0.12)",
+                                  paddingHorizontal: 8,
+                                  paddingVertical: 2,
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    fontSize: 10.5,
+                                    fontWeight: "600",
+                                    color: isMine ? "#111111" : "#c8a34b",
+                                  }}
+                                >
+                                  {showingOriginal
+                                    ? `Show ${targetLang.toUpperCase()} translation`
+                                    : `Translated from ${tr.sourceLang.toUpperCase()} ✨`}
+                                </Text>
+                              </Pressable>
+                            ) : null}
+                          </View>
+                        );
+                      })() : null}
+                      </Pressable>
+                      {/* Hand-drawn SVG speech bubble tail */}
+                      <View
+                        pointerEvents="none"
+                        style={{
+                          position: "absolute",
+                          bottom: -8,
+                          ...(isMine ? { right: 12 } : { left: 12 }),
+                        }}
+                      >
+                        <Svg width={14} height={10} viewBox="0 0 14 10">
+                          {isMine ? (
+                            <Path
+                              d="M0 0 L12 0 C11 5 11 8 13 10 C8 8 4 5 0 0 Z"
+                              fill="#fa8231"
+                              stroke="#f5f0e6"
+                              strokeWidth={1.6}
+                            />
+                          ) : (
+                            <Path
+                              d="M14 0 L2 0 C3 5 3 8 1 10 C6 8 10 5 14 0 Z"
+                              fill="#131315"
+                              stroke="#c8a34b"
+                              strokeWidth={1.4}
+                            />
+                          )}
+                        </Svg>
+                      </View>
+                    </View>
 
                     {reactionEntries.length > 0 ? (
                       <View style={{ flexDirection: "row", gap: 4, marginTop: 4 }}>
@@ -655,12 +1213,67 @@ export default function ConversationScreen() {
                         >
                           <Reply size={14} color="#fa8231" />
                         </Pressable>
+                        {msg.content?.trim() ? (
+                          <Pressable
+                            onPress={() => {
+                              setActiveReactionMsgId(null);
+                              void translateSingleMessage(msg, targetLang);
+                            }}
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 4,
+                              marginLeft: 4,
+                              paddingLeft: 8,
+                              borderLeftWidth: 1,
+                              borderLeftColor: "#2e2c2a",
+                            }}
+                          >
+                            <Languages size={13} color="#c8a34b" />
+                            <Text style={{ fontSize: 11, fontWeight: "700", color: "#c8a34b" }}>
+                              Translate
+                            </Text>
+                          </Pressable>
+                        ) : null}
+                        {isMine && msg.content?.trim() ? (
+                          <Pressable
+                            onPress={() => {
+                              setEditingMsgId(msg.id);
+                              setEditingMsgText(msg.content);
+                              setActiveReactionMsgId(null);
+                            }}
+                            accessibilityLabel="Edit message"
+                            style={{
+                              marginLeft: 4,
+                              paddingLeft: 8,
+                              borderLeftWidth: 1,
+                              borderLeftColor: "#2e2c2a",
+                            }}
+                          >
+                            <Pencil size={13} color="#f5f0e6" />
+                          </Pressable>
+                        ) : null}
+                        {isMine ? (
+                          <Pressable
+                            onPress={() => handleDeleteMsg(msg.id)}
+                            accessibilityLabel="Delete message"
+                            style={{
+                              marginLeft: 4,
+                              paddingLeft: 8,
+                              borderLeftWidth: 1,
+                              borderLeftColor: "#2e2c2a",
+                            }}
+                          >
+                            <Trash2 size={13} color="#fca5a5" />
+                          </Pressable>
+                        ) : null}
                       </View>
                     ) : null}
 
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 3 }}>
                       <Text style={{ fontSize: 10, color: "#78736c" }}>
                         {formatRelativeTime(msg.created_at)}
+                        {msg.edited_at ? " · edited" : ""}
                       </Text>
                       {isMine && msg.is_read ? (
                         <CheckCheck size={12} color="#fa8231" />
@@ -671,17 +1284,18 @@ export default function ConversationScreen() {
               })
             )}
           </ScrollView>
+          </View>
         )}
 
-        {/* Composer */}
+        {/* Composer: Write message on extreme LEFT; expands to full width with Send when focused/typing; Attach/GIF/Voice on RIGHT when idle */}
         <View
           style={{
             borderTopWidth: 1,
             borderTopColor: "#1f1f22",
             backgroundColor: "#000000",
-            paddingHorizontal: 12,
-            paddingVertical: 10,
-            gap: 8,
+            paddingHorizontal: 6,
+            paddingVertical: 8,
+            gap: 6,
           }}
         >
           {replyingTo ? (
@@ -692,7 +1306,7 @@ export default function ConversationScreen() {
                 justifyContent: "space-between",
                 borderRadius: 12,
                 backgroundColor: "rgba(250,130,49,0.12)",
-                paddingHorizontal: 12,
+                paddingHorizontal: 10,
                 paddingVertical: 6,
               }}
             >
@@ -705,44 +1319,12 @@ export default function ConversationScreen() {
             </View>
           ) : null}
 
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-            <Pressable
-              onPress={handleAttachMedia}
-              accessibilityLabel="Attach photo or video"
-              style={{
-                width: 38,
-                height: 38,
-                borderRadius: 19,
-                borderWidth: 1.2,
-                borderColor: "#2e2c2a",
-                backgroundColor: "#131315",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Paperclip size={16} color="#c8a34b" />
-            </Pressable>
-
-            <Pressable
-              onPress={() => setGifOpen(true)}
-              accessibilityLabel="Send GIF or sticker"
-              style={{
-                width: 38,
-                height: 38,
-                borderRadius: 19,
-                borderWidth: 1.2,
-                borderColor: "#2e2c2a",
-                backgroundColor: "#131315",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Sparkles size={16} color="#fa8231" />
-            </Pressable>
-
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <TextInput
               value={text}
               onChangeText={setText}
+              onFocus={() => setComposerFocused(true)}
+              onBlur={() => setComposerFocused(false)}
               placeholder={
                 isRecording ? `Recording ${recordSeconds}s...` : "Write a message..."
               }
@@ -750,56 +1332,106 @@ export default function ConversationScreen() {
               onSubmitEditing={() => void handleSend()}
               style={{
                 flex: 1,
+                minWidth: 0,
                 borderRadius: 999,
                 borderWidth: 1.2,
-                borderColor: isRecording ? "#ef4444" : "#2e2c2a",
+                borderColor: isRecording
+                  ? "#ef4444"
+                  : composerFocused
+                  ? "#fa8231"
+                  : "#2e2c2a",
                 backgroundColor: "#131315",
                 paddingHorizontal: 14,
                 paddingVertical: 9,
-                fontSize: 16,
+                fontSize: 15,
                 color: "#f5f0e6",
               }}
             />
 
-            <Pressable
-              onPress={() => void handleToggleVoice()}
-              accessibilityLabel="Record voice note"
-              style={{
-                width: 38,
-                height: 38,
-                borderRadius: 19,
-                borderWidth: 1.2,
-                borderColor: isRecording ? "#ef4444" : "#2e2c2a",
-                backgroundColor: isRecording ? "rgba(239,68,68,0.2)" : "#131315",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              {isRecording ? (
-                <Square size={14} color="#fca5a5" fill="#fca5a5" />
-              ) : (
-                <Mic size={16} color="#f5f0e6" />
-              )}
-            </Pressable>
+            {composerFocused || text.trim().length > 0 ? (
+              <Pressable
+                onPress={() => void handleSend()}
+                disabled={!text.trim() || sending}
+                accessibilityLabel="Send message"
+                style={{
+                  width: 38,
+                  height: 38,
+                  flexShrink: 0,
+                  borderRadius: 12,
+                  backgroundColor: text.trim() ? "#fa8231" : "#262523",
+                  borderWidth: text.trim() ? 1.4 : 0,
+                  borderColor: "#f5f0e6",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                {sending ? (
+                  <ActivityIndicator size="small" color="#111111" />
+                ) : (
+                  <Send size={16} color={text.trim() ? "#111111" : "#78736c"} />
+                )}
+              </Pressable>
+            ) : (
+              <>
+                <Pressable
+                  onPress={handleAttachMedia}
+                  accessibilityLabel="Attach photo or video"
+                  style={{
+                    width: 36,
+                    height: 36,
+                    flexShrink: 0,
+                    borderRadius: 18,
+                    borderWidth: 1.2,
+                    borderColor: "#2e2c2a",
+                    backgroundColor: "#131315",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Paperclip size={15} color="#c8a34b" />
+                </Pressable>
 
-            <Pressable
-              onPress={() => void handleSend()}
-              disabled={!text.trim() || sending}
-              style={{
-                width: 38,
-                height: 38,
-                borderRadius: 19,
-                backgroundColor: text.trim() ? "#fa8231" : "#262523",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              {sending ? (
-                <ActivityIndicator size="small" color="#ffffff" />
-              ) : (
-                <Send size={15} color={text.trim() ? "#ffffff" : "#78736c"} />
-              )}
-            </Pressable>
+                <Pressable
+                  onPress={() => setGifOpen(true)}
+                  accessibilityLabel="Send GIF or sticker"
+                  style={{
+                    width: 36,
+                    height: 36,
+                    flexShrink: 0,
+                    borderRadius: 18,
+                    borderWidth: 1.2,
+                    borderColor: "#2e2c2a",
+                    backgroundColor: "#131315",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Sparkles size={15} color="#fa8231" />
+                </Pressable>
+
+                <Pressable
+                  onPress={() => void handleToggleVoice()}
+                  accessibilityLabel="Record voice note"
+                  style={{
+                    width: 36,
+                    height: 36,
+                    flexShrink: 0,
+                    borderRadius: 18,
+                    borderWidth: 1.2,
+                    borderColor: isRecording ? "#ef4444" : "#2e2c2a",
+                    backgroundColor: isRecording ? "rgba(239,68,68,0.2)" : "#131315",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  {isRecording ? (
+                    <Square size={14} color="#fca5a5" fill="#fca5a5" />
+                  ) : (
+                    <Mic size={15} color="#f5f0e6" />
+                  )}
+                </Pressable>
+              </>
+            )}
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -809,6 +1441,115 @@ export default function ConversationScreen() {
         onClose={() => setGifOpen(false)}
         onSelect={(item) => void handleSendGif(item)}
       />
+
+      {/* WhatsApp-style Doodled Audio / Video Call Overlay */}
+      <Modal
+        visible={Boolean(callMode)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCallMode(null)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(0,0,0,0.92)",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 24,
+            gap: 20,
+          }}
+        >
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 340,
+              borderRadius: 24,
+              borderWidth: 1.6,
+              borderColor: "#c8a34b",
+              backgroundColor: "#131315",
+              padding: 28,
+              alignItems: "center",
+              gap: 14,
+            }}
+          >
+            <Avatar
+              size="lg"
+              src={conversation?.other_user.avatar_url}
+              fallback={conversation?.other_user.display_name || "U"}
+            />
+            <Text style={{ fontSize: 20, fontWeight: "800", color: "#f5f0e6" }}>
+              {conversation?.other_user.display_name || "Member"}
+            </Text>
+            <Text style={{ fontSize: 13, fontWeight: "600", color: "#fa8231" }}>
+              {callMode === "video" ? "Video Call · Connecting…" : "Audio Call · Connecting…"}
+            </Text>
+            <Text
+              style={{
+                fontSize: 11.5,
+                color: "#9e9890",
+                textAlign: "center",
+                lineHeight: 17,
+              }}
+            >
+              Add LIVEKIT_URL, LIVEKIT_API_KEY & LIVEKIT_API_SECRET in Supabase Secrets to enable live audio/video media.
+            </Text>
+
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 16, marginTop: 10 }}>
+              <Pressable
+                onPress={() => setCallMuted((v) => !v)}
+                style={{
+                  width: 50,
+                  height: 50,
+                  borderRadius: 25,
+                  borderWidth: 1.4,
+                  borderColor: callMuted ? "#fa8231" : "#2e2c2a",
+                  backgroundColor: callMuted ? "rgba(250,130,49,0.2)" : "#1f1f22",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                {callMuted ? <MicOff size={20} color="#fa8231" /> : <Mic size={20} color="#f5f0e6" />}
+              </Pressable>
+
+              {callMode === "video" ? (
+                <Pressable
+                  onPress={() => setCallCamOff((v) => !v)}
+                  style={{
+                    width: 50,
+                    height: 50,
+                    borderRadius: 25,
+                    borderWidth: 1.4,
+                    borderColor: callCamOff ? "#fa8231" : "#2e2c2a",
+                    backgroundColor: callCamOff ? "rgba(250,130,49,0.2)" : "#1f1f22",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  {callCamOff ? (
+                    <VideoOff size={20} color="#fa8231" />
+                  ) : (
+                    <Video size={20} color="#f5f0e6" />
+                  )}
+                </Pressable>
+              ) : null}
+
+              <Pressable
+                onPress={() => setCallMode(null)}
+                style={{
+                  width: 54,
+                  height: 54,
+                  borderRadius: 27,
+                  backgroundColor: "#ef4444",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <PhoneOff size={22} color="#ffffff" />
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }

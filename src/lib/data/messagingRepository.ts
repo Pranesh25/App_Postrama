@@ -142,7 +142,7 @@ export async function fetchConversationDetail(
 
   const { data: msgRows, error } = await client
     .from("messages")
-    .select("id, conversation_id, sender_id, content, created_at, is_read, message_type, media_url")
+    .select("id, conversation_id, sender_id, content, created_at, is_read, message_type, media_url, reply_to_id, edited_at")
     .eq("conversation_id", conversationId)
     .order("created_at", { ascending: true })
     .limit(100);
@@ -180,6 +180,8 @@ export async function fetchConversationDetail(
     is_read: Boolean(m.is_read),
     message_type: m.message_type,
     media_url: m.media_url ?? null,
+    reply_to_id: m.reply_to_id ?? null,
+    edited_at: m.edited_at ?? null,
     reactions: reactionsByMsg[m.id] ?? {},
   }));
 
@@ -217,8 +219,9 @@ export async function sendDirectMessage(input: {
       content: input.content.trim() || null,
       message_type: messageType,
       media_url: input.mediaUrl ?? null,
+      reply_to_id: input.replyToId ?? null,
     })
-    .select("id, conversation_id, sender_id, content, created_at, is_read, message_type, media_url")
+    .select("id, conversation_id, sender_id, content, created_at, is_read, message_type, media_url, reply_to_id, edited_at")
     .single();
   if (error) throw error;
 
@@ -236,8 +239,28 @@ export async function sendDirectMessage(input: {
     is_read: Boolean(data.is_read),
     message_type: data.message_type,
     media_url: data.media_url ?? null,
+    reply_to_id: data.reply_to_id ?? null,
+    edited_at: data.edited_at ?? null,
     reactions: {},
   };
+}
+
+export async function updateDirectMessage(
+  messageId: string,
+  content: string
+): Promise<void> {
+  const client = requireClient();
+  const { error } = await client
+    .from("messages")
+    .update({ content: content.trim(), edited_at: new Date().toISOString() })
+    .eq("id", messageId);
+  if (error) throw error;
+}
+
+export async function deleteDirectMessage(messageId: string): Promise<void> {
+  const client = requireClient();
+  const { error } = await client.from("messages").delete().eq("id", messageId);
+  if (error) throw error;
 }
 
 export async function toggleMessageReaction(

@@ -75,36 +75,53 @@ export default function PrivacyScreen() {
           ]}
         />
         <LegalParagraph>
-          <Strong>Important:</Strong> Postrama does <Strong>not</Strong> directly
-          collect, store, or process your sensitive payment information such as
-          credit/debit card numbers, CVV codes, UPI PINs, net banking passwords,
-          or personal bank credentials. All payment processing is securely handled
-          by our authorized third-party payment gateways — currently{" "}
-          <Strong>PayU</Strong> and <Strong>Razorpay</Strong> — which are fully
-          PCI-DSS compliant and regulated under applicable banking frameworks.
+          <Strong>Important:</Strong> Paid checkout and in-app payments are{" "}
+          <Strong>currently disabled</Strong> on Postrama. Postrama does{" "}
+          <Strong>not</Strong> collect, store, or process credit/debit card
+          numbers, CVV codes, UPI PINs, net banking passwords, or personal bank
+          credentials. If paid features are re-enabled in the future, all
+          payment processing will be handled by authorized, PCI-DSS compliant
+          third-party gateways disclosed prior to any transaction.
         </LegalParagraph>
         <LegalParagraph>
-          Payment data is used solely for the purposes of processing
+          Any future payment data will be used solely for processing
           transactions, preventing fraud, resolving disputes, and complying with
-          local financial regulations. We do not sell or share your payment data
-          with any third parties beyond what is structurally necessary to
-          securely process your requests.
+          applicable financial regulations.
         </LegalParagraph>
       </LegalSection>
 
-      <LegalSection title="4. Data Sharing & Disclosure">
+      <LegalSection title="4. Data Sharing & Third-Party Services">
         <LegalParagraph>
-          We do not sell your personal information. We may share your
-          information:
+          We do not sell your personal information. We rely on the following
+          services and may share data only as necessary to operate Postrama:
         </LegalParagraph>
         <LegalBullets
           items={[
             "With your consent or at your explicit direction",
             <>
-              With <Strong>payment processing partners</Strong> (PayU, Razorpay)
-              to facilitate secure transactions
+              <Strong>Infrastructure & hosting:</Strong>{" "}
+              <Strong>Supabase</Strong> (database, authentication, media storage,
+              and serverless functions) and <Strong>Cloudflare</Strong> (web
+              hosting, CDN, edge caching, and security/DDoS protection)
             </>,
-            "With authorized service providers who assist directly in our platform infrastructure operations",
+            <>
+              <Strong>Translation services:</Strong> When you tap Translate or
+              enable Auto-translate on a message or post, the text being
+              translated is sent to Google&apos;s translation services (Google
+              Gemini API or Google Translate) solely to return the translated
+              text
+            </>,
+            <>
+              <Strong>Moderation & safety reports:</Strong> When you submit a
+              report, we store the reporter ID, reported user ID, reason, and
+              related post or conversation reference so Postrama administrators
+              can review and enforce community guidelines
+            </>,
+            <>
+              <Strong>Local browser storage:</Strong> Preferences such as your
+              selected chat language and auto-translate toggle are stored
+              locally in your browser (<Strong>localStorage</Strong>)
+            </>,
             "To comply with legal requirements, court orders, or government requests",
             "To protect platform rights, user safety, privacy, or property",
             "In connection with a standard corporate merger, acquisition, or sale of assets",

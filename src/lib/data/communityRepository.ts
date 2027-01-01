@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { isUuid } from "@/lib/seo";
 import {
   canReadCommunityContent,
   privateThreadPreview,
@@ -45,6 +46,7 @@ export async function listCommunities(
 
   return (data ?? []).map((c) => ({
     id: c.id,
+    slug: c.slug,
     name: c.name,
     description: c.description,
     visibility: c.visibility,
@@ -66,10 +68,11 @@ export async function fetchCommunityDetail(
   titleOnlyPreviews: { id: string; title: string; created_at: string }[];
 }> {
   const client = requireClient();
+  const lookupCol = isUuid(communityId) ? "id" : "slug";
   const { data: comm, error: commError } = await client
     .from("communities")
     .select("*")
-    .eq("id", communityId)
+    .eq(lookupCol, communityId)
     .maybeSingle();
   if (commError) {
     reportConnectionResult("error", commError.message);
@@ -89,7 +92,7 @@ export async function fetchCommunityDetail(
     const { data: mem } = await client
       .from("community_members")
       .select("id")
-      .eq("community_id", communityId)
+      .eq("community_id", comm.id)
       .eq("user_id", viewerId)
       .maybeSingle();
     isMember = Boolean(mem);
@@ -112,11 +115,12 @@ export async function fetchCommunityDetail(
           data: { id: string; title: string; created_at: string }[] | null;
         }>;
       }
-    ).rpc("community_thread_previews", { _community_id: communityId });
+    ).rpc("community_thread_previews", { _community_id: comm.id });
 
     return {
       community: {
         id: comm.id,
+        slug: comm.slug,
         name: comm.name,
         description: comm.description,
         visibility: comm.visibility,
@@ -124,6 +128,9 @@ export async function fetchCommunityDetail(
         member_count: comm.member_count ?? 0,
         is_member: isMember,
         is_banned: comm.is_banned,
+        rules: Array.isArray((comm as { rules?: string[] }).rules)
+          ? ((comm as { rules?: string[] }).rules ?? [])
+          : [],
         created_at: comm.created_at,
       },
       canRead: false,
@@ -137,7 +144,7 @@ export async function fetchCommunityDetail(
     .select(
       `*, public_profiles!posts_user_id_fkey (id, username, display_name, avatar_url, created_at), likes (id, user_id), comments (id, user_id), shares (id, user_id)`
     )
-    .eq("community_id", communityId)
+    .eq("community_id", comm.id)
     .order("created_at", { ascending: false })
     .limit(40);
   if (postsError) throw postsError;
@@ -146,6 +153,7 @@ export async function fetchCommunityDetail(
   return {
     community: {
       id: comm.id,
+      slug: comm.slug,
       name: comm.name,
       description: comm.description,
       visibility: comm.visibility,
@@ -153,6 +161,9 @@ export async function fetchCommunityDetail(
       member_count: comm.member_count ?? 0,
       is_member: isMember,
       is_banned: comm.is_banned,
+      rules: Array.isArray((comm as { rules?: string[] }).rules)
+        ? ((comm as { rules?: string[] }).rules ?? [])
+        : [],
       created_at: comm.created_at,
     },
     canRead: true,

@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { isUuid } from "@/lib/seo";
 import {
   canReadCommunityContent,
   privateThreadPreview,
@@ -90,12 +91,14 @@ export async function sbGetPostById(
   const client = requireClient();
 
   // Step 1: check community visibility BEFORE querying full post payload (mirrors Post.tsx).
+  const lookupCol = isUuid(postId) ? "id" : "slug";
   const { data: reference, error: referenceError } = await client
     .from("posts")
     .select("id, title, created_at, community_id")
-    .eq("id", postId)
+    .eq(lookupCol, postId)
     .single();
   if (referenceError) throw referenceError;
+  const resolvedPostId = reference.id;
 
   if (reference.community_id) {
     const { data: community, error: communityError } = await client
@@ -142,7 +145,7 @@ export async function sbGetPostById(
       shares (id, user_id)
     `
     )
-    .eq("id", postId)
+    .eq("id", resolvedPostId)
     .single();
   if (error) throw error;
 
@@ -342,6 +345,19 @@ export async function sbCreateComment(
   return inserted;
 }
 
+export async function sbUpdateComment(
+  commentId: string,
+  content: string
+): Promise<void> {
+  const client = requireClient();
+  const now = new Date().toISOString();
+  const { error } = await client
+    .from("comments")
+    .update({ content: content.trim(), updated_at: now, edited_at: now })
+    .eq("id", commentId);
+  if (error) throw error;
+}
+
 export async function sbDeleteComment(commentId: string): Promise<void> {
   const client = requireClient();
   const { error } = await client.from("comments").delete().eq("id", commentId);
@@ -497,16 +513,26 @@ export async function sbGetProfileByUsername(
   if (error) throw error;
   if (!data?.id) return null;
 
-  let isFollowing = false;
-  if (viewerId && viewerId !== data.id) {
-    const { data: followRow } = await client
+  const [followRowRes, followersCountRes, followingCountRes] = await Promise.all([
+    viewerId && viewerId !== data.id
+      ? client
+          .from("follows")
+          .select("id")
+          .eq("follower_id", viewerId)
+          .eq("following_id", data.id)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+    client
       .from("follows")
-      .select("id")
-      .eq("follower_id", viewerId)
-      .eq("following_id", data.id)
-      .maybeSingle();
-    isFollowing = Boolean(followRow);
-  }
+      .select("id", { count: "exact", head: true })
+      .eq("following_id", data.id),
+    client
+      .from("follows")
+      .select("id", { count: "exact", head: true })
+      .eq("follower_id", data.id),
+  ]);
+
+  const isFollowing = Boolean(followRowRes.data);
 
   return {
     id: data.id,
@@ -517,6 +543,8 @@ export async function sbGetProfileByUsername(
     bio: (data as { bio?: string | null }).bio ?? null,
     hero_video_url: (data as { hero_video_url?: string | null }).hero_video_url ?? null,
     hero_image_url: (data as { hero_image_url?: string | null }).hero_image_url ?? null,
+    followers_count: followersCountRes.count ?? 0,
+    following_count: followingCountRes.count ?? 0,
     is_following: isFollowing,
   };
 }
