@@ -822,20 +822,26 @@ export type Database = {
           created_at: string
           created_by: string
           id: string
+          is_group: boolean
           last_message_at: string
+          title: string | null
         }
         ComputedFields: never
         Insert: {
           created_at?: string
           created_by?: string
           id?: string
+          is_group?: boolean
           last_message_at?: string
+          title?: string | null
         }
         Update: {
           created_at?: string
           created_by?: string
           id?: string
+          is_group?: boolean
           last_message_at?: string
+          title?: string | null
         }
         Relationships: [
           {

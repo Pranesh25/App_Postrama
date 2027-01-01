@@ -133,6 +133,9 @@ export interface ConversationSummary {
   last_message_at: string;
   unread_count: number;
   is_online?: boolean;
+  is_group?: boolean;
+  title?: string | null;
+  member_count?: number;
 }
 
 export interface CreatePostInput {

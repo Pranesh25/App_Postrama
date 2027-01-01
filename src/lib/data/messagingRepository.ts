@@ -27,7 +27,7 @@ export async function listConversations(
 
   const { data: participations, error } = await client
     .from("conversation_participants")
-    .select("conversation_id, conversations (id, last_message_at)")
+    .select("conversation_id, conversations (id, last_message_at, is_group, title)")
     .eq("user_id", currentUserId);
   if (error) {
     reportConnectionResult("error", error.message);
@@ -45,7 +45,9 @@ export async function listConversations(
     .neq("user_id", currentUserId);
 
   const otherUserByConv: Record<string, string> = {};
+  const otherCountByConv: Record<string, number> = {};
   (otherRows ?? []).forEach((r) => {
+    otherCountByConv[r.conversation_id] = (otherCountByConv[r.conversation_id] ?? 0) + 1;
     if (!otherUserByConv[r.conversation_id]) {
       otherUserByConv[r.conversation_id] = r.user_id;
     }
@@ -58,10 +60,24 @@ export async function listConversations(
       const convMeta = p.conversations as unknown as {
         id: string;
         last_message_at: string;
+        is_group?: boolean | null;
+        title?: string | null;
       } | null;
+      if (!convMeta) return null;
+      const isGroup = Boolean(convMeta.is_group);
       const otherId = otherUserByConv[p.conversation_id];
-      const otherUser = otherId ? profiles[otherId] : undefined;
-      if (!convMeta || !otherUser) return null;
+      const baseOther = otherId ? profiles[otherId] : undefined;
+      if (!isGroup && !baseOther) return null;
+
+      const memberCount = (otherCountByConv[p.conversation_id] ?? 0) + 1;
+      const groupDisplay: PublicProfile = {
+        id: convMeta.id,
+        username: `${memberCount} members`,
+        display_name: convMeta.title?.trim() || "Group Chat",
+        avatar_url: null,
+        created_at: convMeta.last_message_at,
+      };
+      const otherUser = isGroup ? groupDisplay : baseOther!;
 
       const [{ data: lastMsg }, { count }] = await Promise.all([
         client
@@ -87,13 +103,16 @@ export async function listConversations(
           (lastMsg?.message_type ? `[${lastMsg.message_type}]` : "No messages yet"),
         last_message_at: convMeta.last_message_at,
         unread_count: count ?? 0,
-      } satisfies ConversationSummary;
+        is_group: isGroup,
+        title: convMeta.title ?? null,
+        member_count: memberCount,
+      } as ConversationSummary;
     })
   );
 
   const q = searchQuery.trim().toLowerCase();
   return results
-    .filter((c): c is ConversationSummary => Boolean(c))
+    .filter((c): c is ConversationSummary => c !== null)
     .filter((c) =>
       q
         ? c.other_user.display_name.toLowerCase().includes(q) ||
@@ -122,23 +141,35 @@ export async function fetchConversationDetail(
 
   const { data: convMeta } = await client
     .from("conversations")
-    .select("id, last_message_at")
+    .select("id, last_message_at, is_group, title")
     .eq("id", conversationId)
     .maybeSingle();
 
-  const { data: otherParticipant } = await client
+  const { data: allParticipants } = await client
     .from("conversation_participants")
     .select("user_id")
-    .eq("conversation_id", conversationId)
-    .neq("user_id", currentUserId)
-    .maybeSingle();
+    .eq("conversation_id", conversationId);
 
-  const profiles = otherParticipant?.user_id
-    ? await sbGetProfilesByIds([otherParticipant.user_id])
+  const otherParticipantId = (allParticipants ?? []).find(
+    (p) => p.user_id !== currentUserId
+  )?.user_id;
+
+  const profiles = otherParticipantId
+    ? await sbGetProfilesByIds([otherParticipantId])
     : {};
-  const otherUser = otherParticipant?.user_id
-    ? profiles[otherParticipant.user_id]
-    : null;
+  const isGroup = Boolean(convMeta?.is_group);
+  const memberCount = (allParticipants ?? []).length || 1;
+  const otherUser: PublicProfile | null = isGroup && convMeta
+    ? {
+        id: convMeta.id,
+        username: `${memberCount} members`,
+        display_name: convMeta.title?.trim() || "Group Chat",
+        avatar_url: null,
+        created_at: convMeta.last_message_at,
+      }
+    : otherParticipantId
+      ? (profiles[otherParticipantId] ?? null)
+      : null;
 
   const { data: msgRows, error } = await client
     .from("messages")
@@ -194,6 +225,9 @@ export async function fetchConversationDetail(
           last_message: lastMsg?.content ?? "",
           last_message_at: convMeta.last_message_at,
           unread_count: 0,
+          is_group: isGroup,
+          title: convMeta.title ?? null,
+          member_count: memberCount,
         }
       : null;
 
@@ -343,6 +377,50 @@ export async function startConversationWithUser(
     last_message: "",
     last_message_at: conv.last_message_at,
     unread_count: 0,
+  };
+}
+
+export async function createGroupConversation(
+  currentUserId: string,
+  title: string,
+  memberIds: string[]
+): Promise<ConversationSummary> {
+  const client = requireClient();
+  const cleanTitle = title.trim() || "New Group";
+  const uniqueMembers = Array.from(new Set([currentUserId, ...memberIds]));
+
+  const { data: conv, error: convErr } = await client
+    .from("conversations")
+    .insert({ is_group: true, title: cleanTitle })
+    .select("id, last_message_at, is_group, title")
+    .single();
+  if (convErr) throw convErr;
+
+  const { error: partErr } = await client
+    .from("conversation_participants")
+    .insert(
+      uniqueMembers.map((uid) => ({
+        conversation_id: conv.id,
+        user_id: uid,
+      }))
+    );
+  if (partErr) throw partErr;
+
+  return {
+    id: conv.id,
+    other_user: {
+      id: conv.id,
+      username: `${uniqueMembers.length} members`,
+      display_name: cleanTitle,
+      avatar_url: null,
+      created_at: conv.last_message_at,
+    },
+    last_message: "",
+    last_message_at: conv.last_message_at,
+    unread_count: 0,
+    is_group: true,
+    title: cleanTitle,
+    member_count: uniqueMembers.length,
   };
 }
 

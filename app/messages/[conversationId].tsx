@@ -789,71 +789,105 @@ export default function ConversationScreen() {
         </Pressable>
 
         <Pressable
-          onPress={() => setSearchOpen((v) => !v)}
+          onPress={() => setMenuOpen(true)}
+          accessibilityLabel="More options"
           style={{
             width: 34,
             height: 34,
+            flexShrink: 0,
             borderRadius: 17,
             backgroundColor: "#131315",
             borderWidth: 1,
-            borderColor: searchOpen ? "#fa8231" : "#2e2c2a",
+            borderColor: menuOpen || searchOpen ? "#fa8231" : "#2e2c2a",
             alignItems: "center",
             justifyContent: "center",
           }}
         >
-          <Search size={15} color={searchOpen ? "#fa8231" : "#f5f0e6"} />
+          <MoreVertical size={15} color={menuOpen || searchOpen ? "#fa8231" : "#f5f0e6"} />
         </Pressable>
+      </View>
 
-        <View style={{ position: "relative" }}>
+      {/* 3-Dots More Options Modal (never clipped behind messages) */}
+      <Modal
+        visible={menuOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMenuOpen(false)}
+      >
+        <Pressable
+          onPress={() => setMenuOpen(false)}
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(0,0,0,0.45)",
+            alignItems: "flex-end",
+            justifyContent: "flex-start",
+            paddingTop: 64,
+            paddingRight: 14,
+          }}
+        >
           <Pressable
-            onPress={() => setMenuOpen((v) => !v)}
+            onPress={(e) => e.stopPropagation()}
             style={{
-              width: 34,
-              height: 34,
-              borderRadius: 17,
+              width: 190,
+              borderRadius: 16,
+              borderWidth: 1.4,
+              borderColor: "#c8a34b",
               backgroundColor: "#131315",
-              borderWidth: 1,
-              borderColor: "#2e2c2a",
-              alignItems: "center",
-              justifyContent: "center",
+              padding: 6,
+              gap: 2,
             }}
           >
-            <MoreVertical size={15} color="#f5f0e6" />
-          </Pressable>
-          {menuOpen ? (
-            <View
+            <Pressable
+              onPress={() => {
+                setMenuOpen(false);
+                setSearchOpen((v) => !v);
+              }}
               style={{
-                position: "absolute",
-                top: 40,
-                right: 0,
-                width: 150,
-                borderRadius: 14,
-                borderWidth: 1.2,
-                borderColor: "#2e2c2a",
-                backgroundColor: "#131315",
-                padding: 6,
-                zIndex: 50,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                padding: 10,
+                borderRadius: 10,
               }}
             >
-              <Pressable onPress={() => void handleBlockFromChat()} style={{ padding: 9, borderRadius: 8 }}>
-                <Text style={{ fontSize: 12.5, fontWeight: "700", color: "#fca5a5" }}>
-                  Block user
-                </Text>
-              </Pressable>
-              <Pressable onPress={handleReport} style={{ padding: 9, borderRadius: 8 }}>
-                <Text style={{ fontSize: 12.5, fontWeight: "700", color: "#fca5a5" }}>
-                  Report / Flag
-                </Text>
-              </Pressable>
-              <Pressable onPress={() => setMenuOpen(false)} style={{ padding: 9, borderRadius: 8 }}>
-                <Text style={{ fontSize: 12.5, fontWeight: "600", color: "#9e9890" }}>
-                  Close
-                </Text>
-              </Pressable>
-            </View>
-          ) : null}
-        </View>
-      </View>
+              <Search size={14} color="#f5f0e6" />
+              <Text style={{ fontSize: 13, fontWeight: "700", color: "#f5f0e6" }}>
+                {searchOpen ? "Hide search" : "Search messages"}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setMenuOpen(false);
+                void handleBlockFromChat();
+              }}
+              style={{ padding: 10, borderRadius: 10 }}
+            >
+              <Text style={{ fontSize: 13, fontWeight: "700", color: "#fca5a5" }}>
+                Block user
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setMenuOpen(false);
+                handleReport();
+              }}
+              style={{ padding: 10, borderRadius: 10 }}
+            >
+              <Text style={{ fontSize: 13, fontWeight: "700", color: "#fca5a5" }}>
+                Report / Flag
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setMenuOpen(false)}
+              style={{ padding: 10, borderRadius: 10 }}
+            >
+              <Text style={{ fontSize: 12.5, fontWeight: "600", color: "#9e9890" }}>
+                Close
+              </Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {searchOpen ? (
         <View
@@ -1024,25 +1058,41 @@ export default function ConversationScreen() {
                             controls: true,
                             playsInline: true,
                             style: {
-                              width: 220,
-                              maxHeight: 200,
-                              borderRadius: 10,
+                              width: "100%",
+                              maxWidth: 260,
+                              maxHeight: 320,
+                              objectFit: "contain",
+                              borderRadius: 12,
                               display: "block",
                               backgroundColor: "#000000",
+                              marginBottom: msg.content ? 6 : 0,
+                            },
+                          })
+                        ) : Platform.OS === "web" ? (
+                          React.createElement("img", {
+                            src: msg.media_url,
+                            alt: msg.content || msg.message_type || "media",
+                            style: {
+                              width: msg.message_type === "sticker" ? 132 : "auto",
+                              maxWidth: msg.message_type === "sticker" ? 132 : 260,
+                              maxHeight: msg.message_type === "sticker" ? 132 : 340,
+                              height: "auto",
+                              objectFit: "contain",
+                              borderRadius: 12,
+                              display: "block",
+                              marginBottom: msg.content ? 6 : 0,
                             },
                           })
                         ) : (
                           <Image
                             source={{ uri: msg.media_url }}
                             style={{
-                              width: msg.message_type === "sticker" ? 132 : 210,
-                              height: msg.message_type === "sticker" ? 132 : 160,
+                              width: msg.message_type === "sticker" ? 132 : 240,
+                              height: msg.message_type === "sticker" ? 132 : 220,
                               borderRadius: 12,
                               marginBottom: msg.content ? 6 : 0,
                             }}
-                            resizeMode={
-                              msg.message_type === "sticker" ? "contain" : "cover"
-                            }
+                            resizeMode="contain"
                           />
                         )
                       ) : null}
@@ -1336,8 +1386,9 @@ export default function ConversationScreen() {
             borderTopWidth: 1,
             borderTopColor: "#1f1f22",
             backgroundColor: "#000000",
-            paddingHorizontal: 6,
-            paddingVertical: 8,
+            paddingHorizontal: 14,
+            paddingTop: 8,
+            paddingBottom: Platform.OS === "web" ? 18 : 10,
             gap: 6,
           }}
         >
@@ -1362,7 +1413,14 @@ export default function ConversationScreen() {
             </View>
           ) : null}
 
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
             <TextInput
               value={text}
               onChangeText={setText}
@@ -1376,6 +1434,9 @@ export default function ConversationScreen() {
               style={{
                 flex: 1,
                 minWidth: 0,
+                ...(composerFocused || text.trim().length > 0
+                  ? {}
+                  : { maxWidth: "56%" as const }),
                 borderRadius: 999,
                 borderWidth: 1.2,
                 borderColor: isRecording
@@ -1415,15 +1476,15 @@ export default function ConversationScreen() {
                 )}
               </Pressable>
             ) : (
-              <>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
                 <Pressable
                   onPress={handleAttachMedia}
                   accessibilityLabel="Attach photo or video"
                   style={{
-                    width: 36,
-                    height: 36,
+                    width: 34,
+                    height: 34,
                     flexShrink: 0,
-                    borderRadius: 18,
+                    borderRadius: 17,
                     borderWidth: 1.2,
                     borderColor: "#2e2c2a",
                     backgroundColor: "#131315",
@@ -1431,17 +1492,17 @@ export default function ConversationScreen() {
                     justifyContent: "center",
                   }}
                 >
-                  <Paperclip size={15} color="#c8a34b" />
+                  <Paperclip size={14} color="#c8a34b" />
                 </Pressable>
 
                 <Pressable
                   onPress={() => setGifOpen(true)}
                   accessibilityLabel="Send GIF or sticker"
                   style={{
-                    width: 36,
-                    height: 36,
+                    width: 34,
+                    height: 34,
                     flexShrink: 0,
-                    borderRadius: 18,
+                    borderRadius: 17,
                     borderWidth: 1.2,
                     borderColor: "#2e2c2a",
                     backgroundColor: "#131315",
@@ -1449,17 +1510,17 @@ export default function ConversationScreen() {
                     justifyContent: "center",
                   }}
                 >
-                  <Sparkles size={15} color="#fa8231" />
+                  <Sparkles size={14} color="#fa8231" />
                 </Pressable>
 
                 <Pressable
                   onPress={() => void handleToggleVoice()}
                   accessibilityLabel="Record voice note"
                   style={{
-                    width: 36,
-                    height: 36,
+                    width: 34,
+                    height: 34,
                     flexShrink: 0,
-                    borderRadius: 18,
+                    borderRadius: 17,
                     borderWidth: 1.2,
                     borderColor: isRecording ? "#ef4444" : "#2e2c2a",
                     backgroundColor: isRecording ? "rgba(239,68,68,0.2)" : "#131315",
@@ -1468,12 +1529,12 @@ export default function ConversationScreen() {
                   }}
                 >
                   {isRecording ? (
-                    <Square size={14} color="#fca5a5" fill="#fca5a5" />
+                    <Square size={13} color="#fca5a5" fill="#fca5a5" />
                   ) : (
-                    <Mic size={15} color="#f5f0e6" />
+                    <Mic size={14} color="#f5f0e6" />
                   )}
                 </Pressable>
-              </>
+              </View>
             )}
           </View>
         </View>

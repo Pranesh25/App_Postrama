@@ -19,6 +19,97 @@ export const isSupabaseConfigured =
 const SECURE_STORE_MAX_BYTES = 1800;
 const REQUEST_TIMEOUT_MS = 10000;
 const TRACKED_AUTH_KEYS_KEY = "postrama_auth_tracked_keys_v1";
+const REMEMBER_ME_KEY = "postrama_remember_me_v1";
+const IDB_NAME = "postrama_auth_idb";
+const IDB_STORE = "kv";
+
+export function getRememberMePreference(): boolean {
+  if (Platform.OS !== "web" || typeof window === "undefined") return true;
+  try {
+    return window.localStorage.getItem(REMEMBER_ME_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function setRememberMePreference(remember: boolean): void {
+  if (Platform.OS !== "web" || typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(REMEMBER_ME_KEY, remember ? "1" : "0");
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function openAuthIdb(): Promise<IDBDatabase | null> {
+  if (
+    Platform.OS !== "web" ||
+    typeof window === "undefined" ||
+    typeof indexedDB === "undefined"
+  ) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbGet(key: string): Promise<string | null> {
+  const db = await openAuthIdb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, "readonly");
+      const req = tx.objectStore(IDB_STORE).get(key);
+      req.onsuccess = () => resolve(typeof req.result === "string" ? req.result : null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbSet(key: string, value: string): Promise<void> {
+  const db = await openAuthIdb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).put(value, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+async function idbRemove(key: string): Promise<void> {
+  const db = await openAuthIdb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
 
 async function trackAuthKey(key: string): Promise<void> {
   try {
@@ -46,6 +137,20 @@ export async function clearAuthStorageKey(key: string): Promise<void> {
     } catch {
       // Ignore if SecureStore unavailable or key absent.
     }
+  }
+  if (Platform.OS === "web" && typeof window !== "undefined") {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Ignore
+    }
+    try {
+      window.sessionStorage.removeItem(key);
+    } catch {
+      // Ignore
+    }
+    await idbRemove(key);
+    return;
   }
   try {
     await AsyncStorage.removeItem(key);
@@ -83,8 +188,30 @@ const isWebSSR =
 const safeAuthStorage = {
   getItem: async (key: string): Promise<string | null> => {
     if (isWebSSR) return null;
-    if (Platform.OS === "web") {
-      return AsyncStorage.getItem(key);
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      if (!getRememberMePreference()) {
+        try {
+          return window.sessionStorage.getItem(key);
+        } catch {
+          return null;
+        }
+      }
+      try {
+        const local = window.localStorage.getItem(key);
+        if (local !== null) return local;
+      } catch {
+        // Fallback to IndexedDB mirror below
+      }
+      const mirrored = await idbGet(key);
+      if (mirrored !== null) {
+        try {
+          window.localStorage.setItem(key, mirrored);
+        } catch {
+          // Ignore mirror write-back errors
+        }
+        return mirrored;
+      }
+      return null;
     }
     try {
       const value = await SecureStore.getItemAsync(key);
@@ -97,8 +224,32 @@ const safeAuthStorage = {
   setItem: async (key: string, value: string): Promise<void> => {
     if (isWebSSR) return;
     await trackAuthKey(key);
-    if (Platform.OS === "web") {
-      await AsyncStorage.setItem(key, value);
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      if (!getRememberMePreference()) {
+        try {
+          window.sessionStorage.setItem(key, value);
+        } catch {
+          // Ignore
+        }
+        try {
+          window.localStorage.removeItem(key);
+        } catch {
+          // Ignore
+        }
+        await idbRemove(key);
+        return;
+      }
+      try {
+        window.localStorage.setItem(key, value);
+      } catch {
+        // Ignore
+      }
+      try {
+        window.sessionStorage.removeItem(key);
+      } catch {
+        // Ignore
+      }
+      await idbSet(key, value);
       return;
     }
     // Always wipe both copies first so a refreshed token never gets shadowed by stale data.

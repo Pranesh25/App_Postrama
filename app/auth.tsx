@@ -19,6 +19,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  Download,
   Eye,
   EyeOff,
   Gift,
@@ -31,11 +32,14 @@ import {
   AuthDoodleBackdrop,
   CtaSparkle,
   GoogleLogo,
-  GuestCurvedArrow,
   HighlighterSwoosh,
   ScribbleRing,
   WavyUnderline,
 } from "@/components/auth/AuthDoodles";
+import {
+  getRememberMePreference,
+  setRememberMePreference,
+} from "@/integrations/supabase/client";
 import { savePendingReferralCode } from "@/lib/auth/authRepository";
 import { useAuth } from "@/providers/AuthProvider";
 import { sanitizeNextPath } from "@/lib/utils/authRedirect";
@@ -63,7 +67,6 @@ export default function AuthScreen() {
     signUp,
     cancelDeletion,
     requestReset,
-    continueAsGuest,
     isAuthenticated,
   } = useAuth();
 
@@ -73,6 +76,11 @@ export default function AuthScreen() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [acceptTerms, setAcceptTerms] = useState(false);
+  const [rememberMe, setRememberMe] = useState<boolean>(() => getRememberMePreference());
+  const [installPromptEvent, setInstallPromptEvent] = useState<any>(null);
+  const [installModalOpen, setInstallModalOpen] = useState(false);
+  const [isStandalonePwa, setIsStandalonePwa] = useState(false);
+  const [installMessage, setInstallMessage] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [focusedField, setFocusedField] = useState<string | null>("email");
@@ -219,6 +227,7 @@ export default function AuthScreen() {
 
     setSubmitting(true);
     try {
+      setRememberMePreference(rememberMe);
       const res = await signIn(parsed.data.email, parsed.data.password);
       if (res.pendingDeletionDate) {
         Alert.alert(
@@ -291,9 +300,48 @@ export default function AuthScreen() {
     }
   };
 
-  const handleGuestBrowse = () => {
-    continueAsGuest();
-    router.replace("/");
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const standalone =
+      window.matchMedia?.("(display-mode: standalone)").matches ||
+      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+    setIsStandalonePwa(Boolean(standalone));
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPromptEvent(e);
+    };
+    const onAppInstalled = () => {
+      setIsStandalonePwa(true);
+      setInstallPromptEvent(null);
+      setInstallModalOpen(false);
+    };
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    window.addEventListener("appinstalled", onAppInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      window.removeEventListener("appinstalled", onAppInstalled);
+    };
+  }, []);
+
+  const handleConfirmInstallPwa = async () => {
+    if (!installPromptEvent) {
+      setInstallModalOpen(false);
+      return;
+    }
+    try {
+      await installPromptEvent.prompt();
+      const choice = await installPromptEvent.userChoice;
+      if (choice?.outcome === "accepted") {
+        setIsStandalonePwa(true);
+        setInstallMessage("Postrama Web App added to your home screen!");
+      }
+      setInstallPromptEvent(null);
+    } catch {
+      setInstallMessage("Could not open the install prompt. Use your browser menu → Add to Home Screen.");
+    } finally {
+      setInstallModalOpen(false);
+    }
   };
 
   const handleBack = () => {
@@ -634,18 +682,50 @@ export default function AuthScreen() {
                   ) : null}
 
                   {!isSignUp ? (
-                    <Pressable
-                      onPress={() => {
-                        setForgotEmail(email);
-                        setForgotOpen(true);
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        marginTop: 2,
                       }}
-                      style={({ pressed }) => [
-                        styles.forgotBtn,
-                        pressed && { opacity: 0.7 },
-                      ]}
                     >
-                      <Text style={styles.forgotText}>Forgot password?</Text>
-                    </Pressable>
+                      <Pressable
+                        onPress={() => {
+                          setRememberMe((prev) => {
+                            const next = !prev;
+                            setRememberMePreference(next);
+                            return next;
+                          });
+                        }}
+                        style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+                      >
+                        <View
+                          style={[
+                            styles.checkbox,
+                            rememberMe && styles.checkboxChecked,
+                          ]}
+                        >
+                          {rememberMe ? <Check size={13} color="#ffffff" /> : null}
+                        </View>
+                        <Text style={{ fontSize: 12.5, color: "#c9c3bb", fontWeight: "600" }}>
+                          Keep me signed in
+                        </Text>
+                      </Pressable>
+
+                      <Pressable
+                        onPress={() => {
+                          setForgotEmail(email);
+                          setForgotOpen(true);
+                        }}
+                        style={({ pressed }) => [
+                          styles.forgotBtn,
+                          pressed && { opacity: 0.7 },
+                        ]}
+                      >
+                        <Text style={styles.forgotText}>Forgot password?</Text>
+                      </Pressable>
+                    </View>
                   ) : null}
 
                   {/* Inline status / error banner (visible on web & native) */}
@@ -736,18 +816,134 @@ export default function AuthScreen() {
               </View>
             </View>
 
-            {/* Footer — Browse as guest */}
+            {/* Footer — Download Web App (asks permission before installing PWA) */}
             <View style={styles.footer}>
-              <Pressable
-                onPress={handleGuestBrowse}
-                style={({ pressed }) => [
-                  styles.guestBtn,
-                  pressed && { opacity: 0.7 },
-                ]}
+              {Platform.OS === "web" && !isStandalonePwa ? (
+                <Pressable
+                  onPress={() => {
+                    setInstallMessage(null);
+                    setInstallModalOpen(true);
+                  }}
+                  style={({ pressed }) => [
+                    styles.guestBtn,
+                    {
+                      paddingHorizontal: 18,
+                      paddingVertical: 10,
+                      borderRadius: 999,
+                      borderWidth: 1.2,
+                      borderColor: "#c8a34b",
+                      backgroundColor: "rgba(200,163,75,0.12)",
+                    },
+                    pressed && { opacity: 0.8 },
+                  ]}
+                >
+                  <Download size={15} color="#c8a34b" />
+                  <Text style={[styles.guestText, { color: "#f5f0e6" }]}>
+                    Download Web App
+                  </Text>
+                </Pressable>
+              ) : null}
+              {installMessage ? (
+                <Text style={{ fontSize: 12, color: "#c8a34b", textAlign: "center", marginTop: 4 }}>
+                  {installMessage}
+                </Text>
+              ) : null}
+
+              <Modal
+                visible={installModalOpen}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setInstallModalOpen(false)}
               >
-                <Text style={styles.guestText}>Browse as guest</Text>
-                <GuestCurvedArrow />
-              </Pressable>
+                <Pressable
+                  onPress={() => setInstallModalOpen(false)}
+                  style={{
+                    flex: 1,
+                    backgroundColor: "rgba(0,0,0,0.82)",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    padding: 20,
+                  }}
+                >
+                  <Pressable
+                    onPress={() => {}}
+                    style={{
+                      width: "100%",
+                      maxWidth: 340,
+                      borderRadius: 20,
+                      borderWidth: 1.5,
+                      borderColor: "#c8a34b",
+                      backgroundColor: "#131315",
+                      padding: 22,
+                      gap: 12,
+                    }}
+                  >
+                    <Text style={{ fontSize: 18, fontWeight: "800", color: "#f5f0e6" }}>
+                      Install Postrama Web App?
+                    </Text>
+                    {installPromptEvent ? (
+                      <Text style={{ fontSize: 13, color: "#c9c3bb", lineHeight: 19 }}>
+                        May we add the Postrama Web App directly to your phone's home screen?
+                      </Text>
+                    ) : (
+                      <Text style={{ fontSize: 13, color: "#c9c3bb", lineHeight: 19 }}>
+                        To add Postrama to your home screen, open your browser's{" "}
+                        <Text style={{ color: "#fa8231", fontWeight: "700" }}>Share / Menu</Text>{" "}
+                        button and tap{" "}
+                        <Text style={{ color: "#fa8231", fontWeight: "700" }}>
+                          "Add to Home Screen"
+                        </Text>
+                        .
+                      </Text>
+                    )}
+                    <View style={{ flexDirection: "row", gap: 10, justifyContent: "flex-end", marginTop: 6 }}>
+                      <Pressable
+                        onPress={() => setInstallModalOpen(false)}
+                        style={{
+                          paddingHorizontal: 16,
+                          paddingVertical: 10,
+                          borderRadius: 10,
+                          borderWidth: 1,
+                          borderColor: "#2e2c2a",
+                        }}
+                      >
+                        <Text style={{ fontSize: 13, fontWeight: "700", color: "#c9c3bb" }}>
+                          Not now
+                        </Text>
+                      </Pressable>
+                      {installPromptEvent ? (
+                        <Pressable
+                          onPress={() => void handleConfirmInstallPwa()}
+                          style={{
+                            paddingHorizontal: 16,
+                            paddingVertical: 10,
+                            borderRadius: 10,
+                            backgroundColor: "#fa8231",
+                          }}
+                        >
+                          <Text style={{ fontSize: 13, fontWeight: "800", color: "#111111" }}>
+                            Allow & Install
+                          </Text>
+                        </Pressable>
+                      ) : (
+                        <Pressable
+                          onPress={() => setInstallModalOpen(false)}
+                          style={{
+                            paddingHorizontal: 16,
+                            paddingVertical: 10,
+                            borderRadius: 10,
+                            backgroundColor: "#fa8231",
+                          }}
+                        >
+                          <Text style={{ fontSize: 13, fontWeight: "800", color: "#111111" }}>
+                            Got it
+                          </Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  </Pressable>
+                </Pressable>
+              </Modal>
               <View style={styles.legalLinksRow}>
                 {(
                   [

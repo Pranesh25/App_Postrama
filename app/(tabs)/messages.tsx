@@ -25,6 +25,7 @@ import Svg, { Path } from "react-native-svg";
 import { Avatar } from "@/components/ui/Avatar";
 import { supabase } from "@/integrations/supabase/client";
 import {
+  createGroupConversation,
   listConversations,
   listMessageableUsers,
   startConversationWithUser,
@@ -54,6 +55,10 @@ export default function MessagesScreen() {
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<InboxTab>("all");
   const [newChatOpen, setNewChatOpen] = useState(false);
+  const [newChatMode, setNewChatMode] = useState<"direct" | "group">("direct");
+  const [groupTitle, setGroupTitle] = useState("");
+  const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
+  const [creatingGroup, setCreatingGroup] = useState(false);
 
   useEffect(() => {
     if (Platform.OS === "web" && typeof document !== "undefined") {
@@ -125,6 +130,39 @@ export default function MessagesScreen() {
       pathname: "/messages/[conversationId]",
       params: { conversationId: conv.id },
     });
+  };
+
+  const toggleGroupMember = (id: string) => {
+    setSelectedGroupIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleCreateGroup = async () => {
+    if (!userId || creatingGroup) return;
+    if (!groupTitle.trim()) {
+      if (Platform.OS === "web") window.alert("Enter a group name.");
+      return;
+    }
+    if (selectedGroupIds.length < 2) {
+      if (Platform.OS === "web") window.alert("Select at least 2 members for a group.");
+      return;
+    }
+    setCreatingGroup(true);
+    try {
+      const conv = await createGroupConversation(userId, groupTitle.trim(), selectedGroupIds);
+      setNewChatOpen(false);
+      setNewChatMode("direct");
+      setGroupTitle("");
+      setSelectedGroupIds([]);
+      await queryClient.invalidateQueries({ queryKey: ["conversations"] });
+      router.push({
+        pathname: "/messages/[conversationId]",
+        params: { conversationId: conv.id },
+      });
+    } finally {
+      setCreatingGroup(false);
+    }
   };
 
   const renderInboxColumn = () => (
@@ -594,50 +632,128 @@ export default function MessagesScreen() {
           >
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
               <Text style={{ fontSize: 16, fontWeight: "900", color: "#f5f0e6" }}>
-                New Message
+                {newChatMode === "group" ? "New Group" : "New Message"}
               </Text>
               <Pressable onPress={() => setNewChatOpen(false)} hitSlop={8}>
                 <X size={17} color="#9e9890" />
               </Pressable>
             </View>
 
-            <ScrollView style={{ maxHeight: 340 }} contentContainerStyle={{ gap: 8 }}>
+            {/* Direct | Group Toggle */}
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              {(["direct", "group"] as const).map((m) => (
+                <Pressable
+                  key={m}
+                  onPress={() => setNewChatMode(m)}
+                  style={{
+                    flex: 1,
+                    paddingVertical: 8,
+                    borderRadius: 999,
+                    borderWidth: 1,
+                    borderColor: newChatMode === m ? "#fa8231" : "#2e2c2a",
+                    backgroundColor: newChatMode === m ? "rgba(250,130,49,0.18)" : "#0a0a0b",
+                    alignItems: "center",
+                  }}
+                >
+                  <Text style={{ fontSize: 12.5, fontWeight: "800", color: newChatMode === m ? "#fa8231" : "#9e9890" }}>
+                    {m === "direct" ? "Direct Message" : "Create Group"}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            {newChatMode === "group" ? (
+              <TextInput
+                value={groupTitle}
+                onChangeText={setGroupTitle}
+                placeholder="Group name (e.g. Indie Builders)"
+                placeholderTextColor="#78736c"
+                style={{
+                  borderRadius: 12,
+                  borderWidth: 1,
+                  borderColor: "#2e2c2a",
+                  backgroundColor: "#0a0a0b",
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  color: "#f5f0e6",
+                  fontSize: 13.5,
+                }}
+              />
+            ) : null}
+
+            <ScrollView style={{ maxHeight: 300 }} contentContainerStyle={{ gap: 8 }}>
               {people.length === 0 ? (
                 <Text style={{ fontSize: 13, color: "#9e9890", textAlign: "center", paddingVertical: 20 }}>
                   No members found yet.
                 </Text>
               ) : (
-                people.map((person) => (
-                  <Pressable
-                    key={person.id}
-                    onPress={() => void handleStartChat(person)}
-                    style={({ pressed }) => [
-                      {
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 12,
-                        borderRadius: 14,
-                        borderWidth: 1,
-                        borderColor: "#2e2c2a",
-                        backgroundColor: "#0a0a0b",
-                        padding: 10,
-                      },
-                      pressed && { borderColor: "#fa8231", opacity: 0.85 },
-                    ]}
-                  >
-                    <Avatar size="sm" src={person.avatar_url} fallback={person.display_name} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ fontSize: 13.5, fontWeight: "800", color: "#f5f0e6" }}>
-                        {person.display_name}
-                      </Text>
-                      <Text style={{ fontSize: 11.5, color: "#9e9890" }}>
-                        @{person.username}
-                      </Text>
-                    </View>
-                  </Pressable>
-                ))
+                people.map((person) => {
+                  const selected = selectedGroupIds.includes(person.id);
+                  return (
+                    <Pressable
+                      key={person.id}
+                      onPress={() =>
+                        newChatMode === "group"
+                          ? toggleGroupMember(person.id)
+                          : void handleStartChat(person)
+                      }
+                      style={({ pressed }) => [
+                        {
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 12,
+                          borderRadius: 14,
+                          borderWidth: 1,
+                          borderColor:
+                            newChatMode === "group" && selected ? "#fa8231" : "#2e2c2a",
+                          backgroundColor:
+                            newChatMode === "group" && selected
+                              ? "rgba(250,130,49,0.12)"
+                              : "#0a0a0b",
+                          padding: 10,
+                        },
+                        pressed && { borderColor: "#fa8231", opacity: 0.85 },
+                      ]}
+                    >
+                      <Avatar size="sm" src={person.avatar_url} fallback={person.display_name} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 13.5, fontWeight: "800", color: "#f5f0e6" }}>
+                          {person.display_name}
+                        </Text>
+                        <Text style={{ fontSize: 11.5, color: "#9e9890" }}>
+                          @{person.username}
+                        </Text>
+                      </View>
+                      {newChatMode === "group" ? (
+                        <Text style={{ fontSize: 12, fontWeight: "800", color: selected ? "#fa8231" : "#78736c" }}>
+                          {selected ? "Added" : "Add"}
+                        </Text>
+                      ) : null}
+                    </Pressable>
+                  );
+                })
               )}
             </ScrollView>
+
+            {newChatMode === "group" ? (
+              <Pressable
+                onPress={() => void handleCreateGroup()}
+                disabled={creatingGroup}
+                style={{
+                  borderRadius: 12,
+                  backgroundColor: "#fa8231",
+                  paddingVertical: 11,
+                  alignItems: "center",
+                  opacity: creatingGroup ? 0.7 : 1,
+                }}
+              >
+                <Text style={{ fontSize: 13.5, fontWeight: "800", color: "#111111" }}>
+                  {creatingGroup
+                    ? "Creating…"
+                    : `Create Group (${selectedGroupIds.length} selected)`}
+                </Text>
+              </Pressable>
+            ) : null}
           </Pressable>
         </Pressable>
       </Modal>
