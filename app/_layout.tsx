@@ -242,6 +242,7 @@ function RootNavigator() {
             <Stack.Screen name="landing" />
             <Stack.Screen name="down" />
             <Stack.Screen name="compete" />
+            <Stack.Screen name="shop" />
             <Stack.Screen
               name="compose"
               options={{

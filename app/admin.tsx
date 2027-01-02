@@ -23,6 +23,7 @@ import {
   Flag,
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { AdminEconomyTab } from "@/components/admin/AdminEconomyTab";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/providers/AuthProvider";
 
@@ -80,7 +81,7 @@ function shortId(id: string): string {
 export default function AdminScreen() {
   const queryClient = useQueryClient();
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
-  const [tab, setTab] = useState<"api" | "reports">("api");
+  const [tab, setTab] = useState<"api" | "reports" | "economy">("api");
   const [statusFilter, setStatusFilter] = useState<"all" | "open" | "reviewed" | "dismissed">("all");
   const [reportSearch, setReportSearch] = useState("");
   const [savingGuardrails, setSavingGuardrails] = useState(false);
@@ -349,10 +350,21 @@ export default function AdminScreen() {
             Reports ({openCount})
           </Text>
         </Pressable>
+        <Pressable
+          onPress={() => setTab("economy")}
+          style={[styles.tabBtn, tab === "economy" && styles.tabBtnActive]}
+        >
+          <Shield size={14} color={tab === "economy" ? ORANGE : MUTED} />
+          <Text style={[styles.tabText, tab === "economy" && { color: ORANGE }]}>
+            Cuts
+          </Text>
+        </Pressable>
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
-        {tab === "api" ? (
+        {tab === "economy" ? (
+          <AdminEconomyTab />
+        ) : tab === "api" ? (
           <>
             {/* KPI Summary */}
             <View style={styles.kpiRow}>

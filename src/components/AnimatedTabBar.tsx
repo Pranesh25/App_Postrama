@@ -62,6 +62,7 @@ const SCROLL_ITEMS: RailItem[] = [
   { id: "clips", label: "Clips", initial: "C", route: "/video/reels", Icon: DoodleReels },
   { id: "trending", label: "Trending", initial: "T", route: "/trending", Icon: DoodleTrending },
   { id: "compete", label: "Compete", initial: "C", route: "/compete", Icon: DoodleCompete },
+  { id: "shop", label: "Shop", initial: "S", route: "/shop", Icon: DoodleBadges },
   { id: "leaders", label: "Leaders", initial: "L", route: "/leaderboards", Icon: DoodleLeaders },
   { id: "badges", label: "Badges", initial: "B", route: "/achievements", Icon: DoodleBadges },
   { id: "itch", label: "Itch", initial: "I", route: "/itch", Icon: DoodleItch },
