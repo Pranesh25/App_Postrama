@@ -17,8 +17,11 @@ import {
   AlignCenter,
   AlignLeft,
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   Bold,
+  ChevronLeft,
+  ChevronRight,
   Flame,
   ImagePlus,
   Italic,
@@ -31,6 +34,7 @@ import {
   Plus,
   Quote,
   Save,
+  Search,
   Sparkles,
   Square,
   Strikethrough,
@@ -180,9 +184,20 @@ export default function JournalScreen() {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
 
-  // Classic Ruled Notebook state
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  // Classic Ruled Notebook & Overview state
+  const isDesktop = width >= 860;
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [isWriting, setIsWriting] = useState(false);
   const [viewingEntry, setViewingEntry] = useState<JournalRow | null>(null);
+  const [calMonth, setCalMonth] = useState(() => {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth(), 1);
+  });
+  const [calMode, setCalMode] = useState<"day" | "month" | "year">("month");
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [entrySearch, setEntrySearch] = useState("");
+  const [entryFilter, setEntryFilter] = useState<"all" | "private">("all");
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [tags, setTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState("");
   const [isBold, setIsBold] = useState(false);
@@ -781,7 +796,41 @@ export default function JournalScreen() {
       .filter(Boolean).length;
   }, [blocks, viewingEntry]);
 
-  const activeDateIso = viewingEntry?.entry_date ?? todayIso();
+  const activeDateIso = viewingEntry?.entry_date ?? selectedDate ?? todayIso();
+
+  const entryDatesSet = useMemo(() => {
+    const s = new Set<string>();
+    entries.forEach((e) => {
+      if (e.entry_date) s.add(e.entry_date);
+    });
+    return s;
+  }, [entries]);
+
+  const calendarCells = useMemo(() => {
+    const year = calMonth.getFullYear();
+    const month = calMonth.getMonth();
+    const firstWeekday = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const cells: Array<{ day: number | null; iso: string | null }> = [];
+    for (let i = 0; i < firstWeekday; i++) cells.push({ day: null, iso: null });
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      cells.push({ day: d, iso });
+    }
+    return cells;
+  }, [calMonth]);
+
+  const filteredEntries = useMemo(() => {
+    const q = entrySearch.trim().toLowerCase();
+    return entries.filter((e) => {
+      if (selectedDate && e.entry_date !== selectedDate) return false;
+      if (q) {
+        const hay = `${e.title} ${e.content}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [entries, entrySearch, selectedDate]);
 
   const startNewPage = () => {
     setViewingEntry(null);
@@ -789,8 +838,30 @@ export default function JournalScreen() {
     setTags([]);
     setBlocks([{ id: makeId("txt"), type: "text", text: "" }]);
     setSavedLabel("Draft");
+    setIsWriting(true);
     setDrawerOpen(false);
   };
+
+  const monthLabel = calMonth.toLocaleDateString("en-US", {
+    month: "short",
+    year: "numeric",
+  });
+
+  const formatEntryBadge = (iso: string) => {
+    const parts = iso.split("-").map(Number);
+    if (parts.length !== 3 || parts.some(Number.isNaN)) {
+      return { mon: "", day: iso, wd: "" };
+    }
+    const dt = new Date(parts[0], (parts[1] ?? 1) - 1, parts[2] ?? 1);
+    return {
+      mon: dt.toLocaleDateString("en-US", { month: "short" }).toUpperCase(),
+      day: String(parts[2]),
+      wd: dt.toLocaleDateString("en-US", { weekday: "short" }),
+    };
+  };
+
+  const todayStr = todayIso();
+  const showEditor = isWriting || Boolean(viewingEntry);
 
   const handleAddTag = () => {
     const clean = tagInput.trim().toLowerCase().replace(/^#/, "");
@@ -887,20 +958,49 @@ export default function JournalScreen() {
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
           <Pressable
-            onPress={() => setDrawerOpen((v) => !v)}
-            accessibilityLabel="Toggle entries drawer"
+            onPress={() => {
+              if (!isDesktop && showEditor) {
+                setIsWriting(false);
+                setViewingEntry(null);
+              } else if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace("/");
+              }
+            }}
+            accessibilityLabel="Back"
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 9,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <ArrowLeft size={17} color="#e6dfd4" />
+          </Pressable>
+          <Pressable
+            onPress={() =>
+              isDesktop ? setSidebarOpen((v) => !v) : setDrawerOpen((v) => !v)
+            }
+            accessibilityLabel="Toggle calendar and entries sidebar"
             style={{
               width: 34,
               height: 34,
               borderRadius: 9,
               borderWidth: 1,
-              borderColor: drawerOpen ? "#fa8231" : "#2b2824",
-              backgroundColor: drawerOpen ? "rgba(250,130,49,0.12)" : "#121110",
+              borderColor: (isDesktop ? sidebarOpen : drawerOpen) ? "#fa8231" : "#2b2824",
+              backgroundColor: (isDesktop ? sidebarOpen : drawerOpen)
+                ? "rgba(250,130,49,0.12)"
+                : "#121110",
               alignItems: "center",
               justifyContent: "center",
             }}
           >
-            <PanelLeft size={16} color={drawerOpen ? "#fa8231" : "#e6dfd4"} />
+            <PanelLeft
+              size={16}
+              color={(isDesktop ? sidebarOpen : drawerOpen) ? "#fa8231" : "#e6dfd4"}
+            />
           </Pressable>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
             <NotebookPen size={18} color="#fa8231" />
@@ -1059,26 +1159,464 @@ export default function JournalScreen() {
             </Pressable>
           </View>
         ) : (
-          /* CLASSIC RULED NOTEBOOK SHEET */
           <View
             style={{
               width: "100%",
-              maxWidth: 920,
-              minHeight: 560,
-              borderRadius: 10,
-              borderWidth: 1,
-              borderColor: "#2b241f",
-              backgroundColor: "#151210",
-              overflow: "hidden",
-              position: "relative",
-              paddingLeft: isWide ? 56 : 36,
-              paddingRight: isWide ? 36 : 16,
-              paddingTop: 22,
-              paddingBottom: 16,
-              justifyContent: "space-between",
-              ...(ruledLinesBg as object),
+              maxWidth: 1180,
+              flexDirection: isDesktop ? "row" : "column",
+              alignItems: "flex-start",
+              gap: 18,
             }}
           >
+            {/* LEFT COLUMN: Activity Calendar + Entries List (always shown on desktop, shown first on mobile before writing) */}
+            {(isDesktop ? sidebarOpen : !showEditor) ? (
+              <View style={{ width: isDesktop ? 310 : "100%", gap: 14 }}>
+                {/* On mobile, show the "Start today's entry" CTA card first above calendar so it's immediately reachable */}
+                {!isDesktop ? (
+                  <View
+                    style={{
+                      borderRadius: 16,
+                      borderWidth: 1,
+                      borderColor: "#262320",
+                      backgroundColor: "#0c0b0b",
+                      paddingVertical: 26,
+                      paddingHorizontal: 20,
+                      alignItems: "center",
+                      gap: 10,
+                    }}
+                  >
+                    <NotebookPen size={32} color="#e6dfd4" />
+                    <Text style={{ fontSize: 19, fontWeight: "800", color: "#f5f0e6" }}>
+                      Start today&apos;s entry
+                    </Text>
+                    <Text style={{ fontSize: 13, color: "#9e968b", textAlign: "center", lineHeight: 19 }}>
+                      Your journal is fully private. Only you can read it — unless you choose to publish an entry.
+                    </Text>
+                    <Pressable
+                      onPress={startNewPage}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 6,
+                        marginTop: 4,
+                        borderRadius: 10,
+                        backgroundColor: "#fa8231",
+                        paddingHorizontal: 20,
+                        paddingVertical: 11,
+                      }}
+                    >
+                      <Plus size={16} color="#000000" />
+                      <Text style={{ fontSize: 14, fontWeight: "800", color: "#000000" }}>
+                        Write entry
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+
+                {/* ACTIVITY CALENDAR CARD */}
+                <View
+                  style={{
+                    borderRadius: 16,
+                    borderWidth: 1,
+                    borderColor: "#23211e",
+                    backgroundColor: "#0a0a0b",
+                    padding: 16,
+                    gap: 12,
+                  }}
+                >
+                  <Text style={{ fontSize: 15, fontWeight: "800", color: "#f5f0e6" }}>
+                    Activity
+                  </Text>
+
+                  {/* Day | Month | Year segmented switch */}
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      backgroundColor: "#141315",
+                      borderRadius: 9,
+                      padding: 3,
+                    }}
+                  >
+                    {(["day", "month", "year"] as const).map((mode) => {
+                      const active = calMode === mode;
+                      return (
+                        <Pressable
+                          key={mode}
+                          onPress={() => setCalMode(mode)}
+                          style={{
+                            flex: 1,
+                            borderRadius: 7,
+                            paddingVertical: 6,
+                            alignItems: "center",
+                            backgroundColor: active ? "#050506" : "transparent",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: active ? "800" : "600",
+                              color: active ? "#f5f0e6" : "#8e8880",
+                              textTransform: "capitalize",
+                            }}
+                          >
+                            {mode}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  {/* Month header < Jan 2027 > */}
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 4 }}>
+                    <Pressable
+                      onPress={() =>
+                        setCalMonth((d) => new Date(d.getFullYear(), d.getMonth() - 1, 1))
+                      }
+                      hitSlop={8}
+                    >
+                      <ChevronLeft size={16} color="#cfc8be" />
+                    </Pressable>
+                    <Text style={{ fontSize: 13.5, fontWeight: "800", color: "#f5f0e6" }}>
+                      {monthLabel}
+                    </Text>
+                    <Pressable
+                      onPress={() =>
+                        setCalMonth((d) => new Date(d.getFullYear(), d.getMonth() + 1, 1))
+                      }
+                      hitSlop={8}
+                    >
+                      <ChevronRight size={16} color="#cfc8be" />
+                    </Pressable>
+                  </View>
+
+                  {/* Weekday Labels */}
+                  <View style={{ flexDirection: "row" }}>
+                    {["S", "M", "T", "W", "T", "F", "S"].map((lbl, idx) => (
+                      <Text
+                        key={idx}
+                        style={{
+                          width: "14.285%",
+                          textAlign: "center",
+                          fontSize: 10.5,
+                          fontWeight: "700",
+                          color: "#7a746c",
+                          paddingBottom: 4,
+                        }}
+                      >
+                        {lbl}
+                      </Text>
+                    ))}
+                  </View>
+
+                  {/* Days Grid */}
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 5 }}>
+                    {calendarCells.map((cell, i) => {
+                      if (!cell.day || !cell.iso) {
+                        return <View key={`e-${i}`} style={{ width: "14.285%", height: 34 }} />;
+                      }
+                      const isToday = cell.iso === todayStr;
+                      const isSelected = selectedDate === cell.iso;
+                      const hasEntry = entryDatesSet.has(cell.iso);
+                      return (
+                        <View
+                          key={cell.iso}
+                          style={{
+                            width: "14.285%",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            paddingHorizontal: 2,
+                          }}
+                        >
+                          <Pressable
+                            onPress={() =>
+                              setSelectedDate((prev) => (prev === cell.iso ? null : cell.iso))
+                            }
+                            style={{
+                              width: "100%",
+                              height: 32,
+                              borderRadius: 7,
+                              alignItems: "center",
+                              justifyContent: "center",
+                              backgroundColor: isSelected
+                                ? "#fa8231"
+                                : hasEntry
+                                  ? "rgba(250,130,49,0.18)"
+                                  : "#151416",
+                              borderWidth: isToday ? 1.6 : 0,
+                              borderColor: isToday ? "#f5f0e6" : "transparent",
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 11.5,
+                                fontWeight: isToday || hasEntry || isSelected ? "800" : "500",
+                                color: isSelected
+                                  ? "#000000"
+                                  : isToday || hasEntry
+                                    ? "#f5f0e6"
+                                    : "#9e9890",
+                              }}
+                            >
+                              {cell.day}
+                            </Text>
+                            {hasEntry && !isSelected ? (
+                              <View
+                                style={{
+                                  width: 4,
+                                  height: 4,
+                                  borderRadius: 2,
+                                  backgroundColor: "#fa8231",
+                                  marginTop: 1,
+                                }}
+                              />
+                            ) : null}
+                          </Pressable>
+                        </View>
+                      );
+                    })}
+                  </View>
+
+                  {selectedDate ? (
+                    <Pressable onPress={() => setSelectedDate(null)}>
+                      <Text style={{ fontSize: 11, color: "#fa8231", fontWeight: "700", textAlign: "center" }}>
+                        Showing {selectedDate} · Clear filter
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                {/* ENTRIES CARD */}
+                <View
+                  style={{
+                    borderRadius: 16,
+                    borderWidth: 1,
+                    borderColor: "#23211e",
+                    backgroundColor: "#0a0a0b",
+                    padding: 16,
+                    gap: 11,
+                  }}
+                >
+                  <Text style={{ fontSize: 15, fontWeight: "800", color: "#f5f0e6" }}>
+                    Entries
+                  </Text>
+
+                  {/* Search Input */}
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                      borderRadius: 10,
+                      borderWidth: 1,
+                      borderColor: "#252320",
+                      backgroundColor: "#050506",
+                      paddingHorizontal: 11,
+                      paddingVertical: 8,
+                    }}
+                  >
+                    <Search size={14} color="#7d776f" />
+                    <TextInput
+                      value={entrySearch}
+                      onChangeText={setEntrySearch}
+                      placeholder="Search title, tag or content..."
+                      placeholderTextColor="#6d6760"
+                      style={{ flex: 1, fontSize: 12.5, color: "#f5f0e6" }}
+                    />
+                  </View>
+
+                  {/* Filter Chips */}
+                  <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+                    <Pressable
+                      onPress={() => setEntryFilter("all")}
+                      style={{
+                        borderRadius: 999,
+                        paddingHorizontal: 11,
+                        paddingVertical: 5,
+                        backgroundColor: entryFilter === "all" ? "#fa8231" : "#151416",
+                        borderWidth: 1,
+                        borderColor: entryFilter === "all" ? "#fa8231" : "#2a2724",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: "800",
+                          color: entryFilter === "all" ? "#000000" : "#cfc8be",
+                        }}
+                      >
+                        All
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setEntryFilter("private")}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                        borderRadius: 999,
+                        paddingHorizontal: 11,
+                        paddingVertical: 5,
+                        backgroundColor: entryFilter === "private" ? "#fa8231" : "#151416",
+                        borderWidth: 1,
+                        borderColor: entryFilter === "private" ? "#fa8231" : "#2a2724",
+                      }}
+                    >
+                      <Lock size={11} color={entryFilter === "private" ? "#000000" : "#cfc8be"} />
+                      <Text
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: "700",
+                          color: entryFilter === "private" ? "#000000" : "#cfc8be",
+                        }}
+                      >
+                        Private
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  {/* Entry Cards */}
+                  <View style={{ gap: 9 }}>
+                    {filteredEntries.map((entry) => {
+                      const badge = formatEntryBadge(entry.entry_date);
+                      const active = viewingEntry?.id === entry.id;
+                      return (
+                        <Pressable
+                          key={entry.id}
+                          onPress={() => {
+                            setViewingEntry(entry);
+                            setTitle(entry.title);
+                            setIsWriting(false);
+                          }}
+                          style={{
+                            flexDirection: "row",
+                            gap: 11,
+                            borderRadius: 12,
+                            borderWidth: 1,
+                            borderColor: active ? "#fa8231" : "#23211e",
+                            backgroundColor: active ? "#17120e" : "#100f11",
+                            padding: 11,
+                          }}
+                        >
+                          <View
+                            style={{
+                              width: 44,
+                              borderRadius: 8,
+                              backgroundColor: "#191716",
+                              paddingVertical: 5,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <Text style={{ fontSize: 9, fontWeight: "800", color: "#9e968b" }}>
+                              {badge.mon}
+                            </Text>
+                            <Text style={{ fontSize: 16, fontWeight: "900", color: "#f5f0e6", lineHeight: 18 }}>
+                              {badge.day}
+                            </Text>
+                            <Text style={{ fontSize: 9, color: "#7d776f" }}>{badge.wd}</Text>
+                          </View>
+
+                          <View style={{ flex: 1, gap: 3 }}>
+                            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                              <Text numberOfLines={1} style={{ fontSize: 13.5, fontWeight: "800", color: "#f5f0e6", flex: 1 }}>
+                                {entry.title}
+                              </Text>
+                              <Lock size={11} color="#7d776f" />
+                            </View>
+                            <Text numberOfLines={2} style={{ fontSize: 11.5, color: "#9e968b", lineHeight: 16 }}>
+                              {entry.content || "Media / voice entry"}
+                            </Text>
+                            <Text style={{ fontSize: 10, color: "#736d65", marginTop: 1 }}>
+                              {entry.word_count} words
+                            </Text>
+                          </View>
+                        </Pressable>
+                      );
+                    })}
+
+                    {filteredEntries.length === 0 ? (
+                      <Text style={{ fontSize: 12, color: "#7d776f", textAlign: "center", paddingVertical: 14 }}>
+                        {selectedDate ? "No entries on this day." : "No matching entries yet."}
+                      </Text>
+                    ) : null}
+                  </View>
+                </View>
+              </View>
+            ) : null}
+
+            {/* RIGHT COLUMN: Either "Start today's entry" prompt OR the Classic Ruled Notebook */}
+            <View style={{ flex: 1, width: "100%" }}>
+              {!showEditor ? (
+                isDesktop ? (
+                  <View
+                    style={{
+                      borderRadius: 16,
+                      borderWidth: 1,
+                      borderColor: "#23211e",
+                      backgroundColor: "#0a0a0b",
+                      paddingVertical: 56,
+                      paddingHorizontal: 28,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 12,
+                    }}
+                  >
+                    <NotebookPen size={38} color="#e6dfd4" />
+                    <Text style={{ fontSize: 22, fontWeight: "800", color: "#f5f0e6" }}>
+                      Start today&apos;s entry
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 13.5,
+                        color: "#9e968b",
+                        textAlign: "center",
+                        maxWidth: 420,
+                        lineHeight: 20,
+                      }}
+                    >
+                      Your journal is fully private. Only you can read it — unless you choose to publish an entry to your feed.
+                    </Text>
+                    <Pressable
+                      onPress={startNewPage}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 7,
+                        marginTop: 8,
+                        borderRadius: 10,
+                        backgroundColor: "#fa8231",
+                        paddingHorizontal: 22,
+                        paddingVertical: 12,
+                      }}
+                    >
+                      <Plus size={17} color="#000000" />
+                      <Text style={{ fontSize: 14, fontWeight: "800", color: "#000000" }}>
+                        Write entry
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null
+              ) : (
+                /* CLASSIC RULED NOTEBOOK SHEET */
+                <View
+                  style={{
+                    width: "100%",
+                    maxWidth: 920,
+                    minHeight: 560,
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: "#2b241f",
+                    backgroundColor: "#151210",
+                    overflow: "hidden",
+                    position: "relative",
+                    paddingLeft: isWide ? 56 : 36,
+                    paddingRight: isWide ? 36 : 16,
+                    paddingTop: 22,
+                    paddingBottom: 16,
+                    justifyContent: "space-between",
+                    ...(ruledLinesBg as object),
+                  }}
+                >
             {/* Vertical faint red margin line */}
             <View
               pointerEvents="none"
@@ -1887,6 +2425,9 @@ export default function JournalScreen() {
                 <DoodleLoader size={42} label="Saving page…" />
               </View>
             ) : null}
+                </View>
+              )}
+            </View>
           </View>
         )}
 
