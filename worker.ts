@@ -81,6 +81,98 @@ async function supabaseGet<T>(
   }
 }
 
+const STATIC_SEO: Record<string, { title: string; description: string }> = {
+  "/": {
+    title: "Postrama — Posts, Communities, Blogs, Videos & Live",
+    description:
+      "Postrama is an all-in-one creator platform for posts, communities, blogs, videos, clips, live streams, and weekly competitions.",
+  },
+  "/landing": {
+    title: "Postrama — All-in-One Creator Platform",
+    description:
+      "Join Postrama to share posts, build communities, write long-form blogs, upload videos and clips, go live, and compete for prizes.",
+  },
+  "/feed": {
+    title: "Feed — Postrama",
+    description:
+      "Discover the latest posts, videos, communities, and trending creator conversations on Postrama.",
+  },
+  "/blog": {
+    title: "Blog — Postrama",
+    description:
+      "Read long-form articles, stories, tutorials, and essays published by creators on Postrama Blog.",
+  },
+  "/video": {
+    title: "Videos — Postrama",
+    description:
+      "Watch and upload creator videos, playlists, and channels on Postrama Videos.",
+  },
+  "/video/reels": {
+    title: "Clips — Postrama",
+    description:
+      "Swipe through short vertical creator clips on Postrama.",
+  },
+  "/live": {
+    title: "Live Streams — Postrama",
+    description:
+      "Watch live creator streams and join multi-guest stages on Postrama Live.",
+  },
+  "/compete": {
+    title: "Compete — Postrama",
+    description:
+      "Enter weekly Postrama creator competitions, climb the rankings, and win real prizes.",
+  },
+  "/communities": {
+    title: "Communities — Postrama",
+    description:
+      "Explore and join creator communities around topics you love on Postrama.",
+  },
+  "/trending": {
+    title: "Trending — Postrama",
+    description:
+      "See what posts, videos, and tags are trending right now on Postrama.",
+  },
+  "/leaderboards": {
+    title: "Leaderboards — Postrama",
+    description:
+      "See the top creators, communities, and competition winners on Postrama.",
+  },
+  "/achievements": {
+    title: "Badges & Achievements — Postrama",
+    description:
+      "Earn badges and track your creator milestones on Postrama.",
+  },
+  "/itch": {
+    title: "Itch — Postrama",
+    description:
+      "Quick anonymous and candid prompts from the Postrama community.",
+  },
+  "/about": {
+    title: "About — Postrama",
+    description:
+      "Learn about Postrama and our mission to bring posts, communities, blogs, videos, and live streams together.",
+  },
+  "/contact": {
+    title: "Contact — Postrama",
+    description:
+      "Get in touch with the Postrama team for support, feedback, or partnerships.",
+  },
+  "/guidelines": {
+    title: "Community Guidelines — Postrama",
+    description:
+      "Read the Postrama community guidelines to help keep the platform safe and welcoming.",
+  },
+  "/terms": {
+    title: "Terms of Service — Postrama",
+    description: "Read the Postrama Terms of Service.",
+  },
+  "/privacy": {
+    title: "Privacy Policy — Postrama",
+    description:
+      "Learn how Postrama collects, protects, retains, and deletes your data.",
+  },
+};
+
 async function resolveSeo(pathname: string, env: Env): Promise<SeoPayload | null> {
   if (NOINDEX_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
     return {
@@ -88,6 +180,29 @@ async function resolveSeo(pathname: string, env: Env): Promise<SeoPayload | null
       description: "Postrama — Share posts, communities, blogs, and videos.",
       canonical: `${BASE_URL}${pathname}`,
       noindex: true,
+    };
+  }
+
+  const normalized = pathname !== "/" ? pathname.replace(/\/+$/, "") : "/";
+  const staticEntry = STATIC_SEO[normalized];
+  if (staticEntry) {
+    return {
+      title: staticEntry.title,
+      description: staticEntry.description,
+      canonical: `${BASE_URL}${normalized}`,
+      image: `${BASE_URL}/icon-512.png`,
+      type: "website",
+      ...(normalized === "/"
+        ? {
+            jsonLd: {
+              "@context": "https://schema.org",
+              "@type": "WebSite",
+              name: "Postrama",
+              url: `${BASE_URL}/`,
+              description: staticEntry.description,
+            },
+          }
+        : {}),
     };
   }
 
@@ -304,17 +419,19 @@ function injectSeo(html: string, seo: SeoPayload): string {
     }
   }
 
-  let output = html.replace(
+  // Strip default homepage SEO tags before injecting route-specific tags so there are no duplicates
+  let output = html
+    .replace(/<meta\s+name="description"[^>]*>/gi, "")
+    .replace(/<link\s+rel="canonical"[^>]*>/gi, "")
+    .replace(/<meta\s+property="og:[^"]*"[^>]*>/gi, "")
+    .replace(/<meta\s+name="twitter:[^"]*"[^>]*>/gi, "")
+    .replace(/<script\s+type="application\/ld\+json">[\s\S]*?<\/script>/gi, "");
+
+  output = output.replace(
     /<title>[^<]*<\/title>/i,
     `<title>${escapeHtml(seo.title)}</title>`
   );
   output = output.replace("</head>", `${tags.join("\n    ")}\n  </head>`);
-  if (seo.fallbackHtml && !seo.noindex) {
-    output = output.replace(
-      '<div id="root"></div>',
-      `<div id="root">${seo.fallbackHtml}</div>`
-    );
-  }
   return output;
 }
 
