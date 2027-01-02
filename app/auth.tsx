@@ -532,7 +532,13 @@ export default function AuthScreen() {
                         onChangeText={setEmail}
                         onFocus={() => setFocusedField("email")}
                         onBlur={() => setFocusedField(null)}
-                        placeholder="you@example.com"
+                        placeholder={
+                          Platform.OS === "web" &&
+                          typeof window !== "undefined" &&
+                          window.location.hostname.includes("workers.dev")
+                            ? "test1@gmail.com"
+                            : "you@example.com"
+                        }
                         placeholderTextColor="#5a5652"
                         keyboardType="email-address"
                         autoCapitalize="none"
@@ -564,7 +570,13 @@ export default function AuthScreen() {
                         onChangeText={setPassword}
                         onFocus={() => setFocusedField("password")}
                         onBlur={() => setFocusedField(null)}
-                        placeholder="••••••••"
+                        placeholder={
+                          Platform.OS === "web" &&
+                          typeof window !== "undefined" &&
+                          window.location.hostname.includes("workers.dev")
+                            ? "1234567890"
+                            : "••••••••"
+                        }
                         placeholderTextColor="#5a5652"
                         secureTextEntry={!showPassword}
                         autoCapitalize="none"
@@ -631,7 +643,13 @@ export default function AuthScreen() {
                             onChangeText={setConfirmPassword}
                             onFocus={() => setFocusedField("confirm")}
                             onBlur={() => setFocusedField(null)}
-                            placeholder="••••••••"
+                            placeholder={
+                          Platform.OS === "web" &&
+                          typeof window !== "undefined" &&
+                          window.location.hostname.includes("workers.dev")
+                            ? "1234567890"
+                            : "••••••••"
+                        }
                             placeholderTextColor="#5a5652"
                             secureTextEntry={!showConfirm}
                             autoCapitalize="none"
