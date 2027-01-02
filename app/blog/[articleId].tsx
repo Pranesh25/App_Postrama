@@ -17,6 +17,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "@/components/ui/Avatar";
 import { CODE_LANGUAGES, ensureRichEditorStyles } from "@/components/blog/RichBlogEditor";
 import { ShareVideoModal } from "@/components/video/ShareVideoModal";
+import { sanitizeArticleHtml } from "@/lib/utils/sanitizeHtml";
 import { supabase } from "@/integrations/supabase/client";
 import { getAppUrl } from "@/lib/utils/appUrl";
 import { formatRelativeTime } from "@/lib/utils/postMetrics";
@@ -488,7 +489,7 @@ export default function BlogArticleScreen() {
                 ? React.createElement("div", {
                     ref: htmlContainerRef,
                     className: "postrama-rich-editor",
-                    dangerouslySetInnerHTML: { __html: article.content },
+                    dangerouslySetInnerHTML: { __html: sanitizeArticleHtml(article.content) },
                   })
                 : renderArticleBlocks(article.content)}
             </View>

@@ -28,6 +28,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { RichBlogEditor } from "@/components/blog/RichBlogEditor";
 import { supabase } from "@/integrations/supabase/client";
+import { sanitizeArticleHtml } from "@/lib/utils/sanitizeHtml";
 import { estimateReadTime } from "@/lib/data/batch2Repository";
 import { uploadPostMedia } from "@/lib/data/mediaUpload";
 import { useAuth } from "@/providers/AuthProvider";
@@ -500,7 +501,9 @@ export default function BlogWriteScreen() {
               {Platform.OS === "web"
                 ? React.createElement("div", {
                     className: "postrama-rich-editor",
-                    dangerouslySetInnerHTML: { __html: content || "<p>Nothing written yet…</p>" },
+                    dangerouslySetInnerHTML: {
+                      __html: sanitizeArticleHtml(content) || "<p>Nothing written yet…</p>",
+                    },
                   })
                 : (
                   <Text style={{ fontSize: 15.5, color: "#e8dec8", lineHeight: 25 }}>
