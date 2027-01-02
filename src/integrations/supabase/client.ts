@@ -294,6 +294,7 @@ export const supabase: SupabaseClient<Database> | null = isSupabaseConfigured
       },
       auth: {
         storage: safeAuthStorage,
+        flowType: "pkce",
         autoRefreshToken: true,
         persistSession: true,
         detectSessionInUrl: false,
