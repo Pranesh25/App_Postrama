@@ -5,6 +5,7 @@ import {
   Platform,
   Pressable,
   StyleSheet,
+  Text,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -36,6 +37,14 @@ const ICON_MAP: Record<
   communities: DoodleSpaces,
   messages: DoodleChats,
   profile: DoodleProfile,
+};
+
+const LABEL_MAP: Record<string, { full: string; initial: string }> = {
+  index: { full: "Home", initial: "H" },
+  search: { full: "Search", initial: "S" },
+  communities: { full: "Community", initial: "C" },
+  messages: { full: "Chat", initial: "C" },
+  profile: { full: "Profile", initial: "P" },
 };
 
 function buildNotchedTrackPath(trackW: number, centerX: number): string {
@@ -245,11 +254,15 @@ export function AnimatedTabBar({
           <ActiveIcon color="#f5f0e6" size={27} />
         </Animated.View>
 
-        {/* Interactive tab hit targets */}
+        {/* Interactive tab hit targets with full label (inactive) -> capital initial (active) */}
         <View style={[styles.buttonsRow, { paddingHorizontal: innerPad }]}>
           {visibleRoutes.map((route, idx) => {
             const isFocused = idx === activeVisibleIndex;
             const Icon = ICON_MAP[route.name] ?? DoodleHome;
+            const meta = LABEL_MAP[route.name] ?? {
+              full: route.name,
+              initial: route.name.slice(0, 1).toUpperCase(),
+            };
 
             const onPress = () => {
               const event = emitter?.emit({
@@ -271,10 +284,38 @@ export function AnimatedTabBar({
                 onPress={onPress}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: isFocused }}
-                accessibilityLabel={route.name}
+                accessibilityLabel={meta.full}
                 style={styles.tabButton}
               >
-                {!isFocused ? <Icon color="#9e9890" size={23} /> : null}
+                {!isFocused ? (
+                  <View style={{ alignItems: "center", gap: 3 }}>
+                    <Icon color="#9e9890" size={20} />
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        fontSize: 9.5,
+                        fontWeight: "700",
+                        color: "#8f8a82",
+                        letterSpacing: 0.2,
+                      }}
+                    >
+                      {meta.full}
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={{ justifyContent: "flex-end", height: "100%", paddingBottom: 6 }}>
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: "900",
+                        color: "#fa8231",
+                        letterSpacing: 0.6,
+                      }}
+                    >
+                      {meta.initial}
+                    </Text>
+                  </View>
+                )}
               </Pressable>
             );
           })}

@@ -76,7 +76,7 @@ const QUICK_NAV_ITEMS = [
   { label: "Leaders", route: "/leaderboards", Icon: DoodleLeaders, color: "#fa8231" },
   { label: "Badges", route: "/achievements", Icon: DoodleBadges, color: "#a855f7" },
   { label: "Itch", route: "/itch", Icon: DoodleItch, color: "#10b981" },
-  { label: "Spaces", route: "/(tabs)/communities", Icon: DoodleSpaces, color: "#c8a34b" },
+  { label: "Community", route: "/(tabs)/communities", Icon: DoodleSpaces, color: "#c8a34b" },
   { label: "Chats", route: "/(tabs)/messages", Icon: DoodleChats, color: "#fa8231" },
   { label: "Settings", route: "/(tabs)/settings", Icon: DoodleSettings, color: "#9e9890" },
 ] as const;
