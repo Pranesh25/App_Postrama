@@ -14,17 +14,29 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import {
+  AlignCenter,
+  AlignLeft,
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
+  Bold,
   Flame,
   ImagePlus,
+  Italic,
+  List,
+  ListOrdered,
   Lock,
   Mic,
   NotebookPen,
+  PanelLeft,
+  Plus,
+  Quote,
+  Save,
+  Sparkles,
   Square,
+  Strikethrough,
   Trash2,
-  Type,
+  Underline,
+  Video,
   X,
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -128,21 +140,62 @@ async function compressImageWeb(file: File): Promise<Blob> {
  * Mix unlimited Text, Photos, ≤30s Videos, and live Voice Recordings in ANY order!
  * All media/audio files live privately in owner-only `journal-media`.
  */
+const INK_COLORS = [
+  "#f5f0e6",
+  "#c8a34b",
+  "#60a5fa",
+  "#e06060",
+  "#6ee7b7",
+  "#a855f7",
+];
+
+const AI_PROMPTS = [
+  "What is one small moment today that quietly made you grateful?",
+  "If you could tell your future self one honest sentence from today, what would it be?",
+  "What energized you today, and what gently drained you?",
+  "Write about a place you keep returning to in your mind lately.",
+  "What fear feels smaller once you put it into words on paper?",
+];
+
+function formatStampDate(iso: string): string {
+  const parts = iso.split("-").map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return iso.toUpperCase();
+  const months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+  return `${months[(parts[1] ?? 1) - 1]} ${String(parts[2]).padStart(2, "0")} ${parts[0]}`;
+}
+
 export default function JournalScreen() {
   const queryClient = useQueryClient();
   const { user, isAuthenticated } = useAuth();
   const userId = user?.id ?? null;
   const { width } = useWindowDimensions();
-  const isWide = width >= 620;
+  const isWide = width >= 680;
 
   const [title, setTitle] = useState("");
   const [blocks, setBlocks] = useState<DraftBlock[]>([
     { id: makeId("txt"), type: "text", text: "" },
   ]);
-  const [selectedMood, setSelectedMood] = useState<MoodId>("focused");
-  const [energy, setEnergy] = useState(75);
+  const [selectedMood] = useState<MoodId>("focused");
+  const [energy] = useState(75);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
+
+  // Classic Ruled Notebook state
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [viewingEntry, setViewingEntry] = useState<JournalRow | null>(null);
+  const [tags, setTags] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState("");
+  const [isBold, setIsBold] = useState(false);
+  const [isItalic, setIsItalic] = useState(false);
+  const [isUnderline, setIsUnderline] = useState(false);
+  const [isStrike, setIsStrike] = useState(false);
+  const [headingLevel, setHeadingLevel] = useState<0 | 1 | 2>(0);
+  const [textAlign, setTextAlign] = useState<"left" | "center">("left");
+  const [verseMode, setVerseMode] = useState(false);
+  const [fontStyle, setFontStyle] = useState<"serif" | "sans" | "mono">("serif");
+  const [inkColor, setInkColor] = useState("#f5f0e6");
+  const [promptIdx, setPromptIdx] = useState(0);
+  const [savedLabel, setSavedLabel] = useState("Draft");
 
   // Voice Recorder + live AnalyserNode waveform state
   const [isRecording, setIsRecording] = useState(false);
@@ -685,8 +738,7 @@ export default function JournalScreen() {
       });
       if (insErr) throw insErr;
 
-      setTitle("");
-      setBlocks([{ id: makeId("txt"), type: "text", text: "" }]);
+      setSavedLabel("Saved");
       setNotice({ text: "Saved privately to your journal ✓", isError: false });
       await queryClient.invalidateQueries({ queryKey: ["journal-bento", userId] });
     } catch (err) {
@@ -719,862 +771,1133 @@ export default function JournalScreen() {
     ]);
   };
 
+  const liveWordCount = useMemo(() => {
+    if (viewingEntry) return viewingEntry.word_count;
+    return blocks
+      .filter((b): b is Extract<DraftBlock, { type: "text" }> => b.type === "text")
+      .map((b) => b.text)
+      .join(" ")
+      .split(/\s+/)
+      .filter(Boolean).length;
+  }, [blocks, viewingEntry]);
+
+  const activeDateIso = viewingEntry?.entry_date ?? todayIso();
+
+  const startNewPage = () => {
+    setViewingEntry(null);
+    setTitle("");
+    setTags([]);
+    setBlocks([{ id: makeId("txt"), type: "text", text: "" }]);
+    setSavedLabel("Draft");
+    setDrawerOpen(false);
+  };
+
+  const handleAddTag = () => {
+    const clean = tagInput.trim().toLowerCase().replace(/^#/, "");
+    if (clean && !tags.includes(clean) && tags.length < 6) {
+      setTags((prev) => [...prev, clean]);
+    }
+    setTagInput("");
+  };
+
+  const handleInsertPrefix = (prefix: string) => {
+    setBlocks((prev) => {
+      const idx = prev.map((b) => b.type).lastIndexOf("text");
+      if (idx === -1) {
+        return [...prev, { id: makeId("txt"), type: "text", text: prefix }];
+      }
+      return prev.map((b, i) => {
+        if (i !== idx || b.type !== "text") return b;
+        const next = b.text ? `${b.text}\n${prefix}` : prefix;
+        return { ...b, text: next };
+      });
+    });
+  };
+
+  const handleAiPrompt = () => {
+    const prompt = AI_PROMPTS[promptIdx % AI_PROMPTS.length];
+    setPromptIdx((i) => i + 1);
+    setBlocks((prev) => [
+      ...prev,
+      { id: makeId("txt"), type: "text", text: `${prompt}\n\n` },
+    ]);
+    setViewingEntry(null);
+  };
+
+  const cycleFont = () => {
+    setFontStyle((prev) => (prev === "serif" ? "sans" : prev === "sans" ? "mono" : "serif"));
+  };
+
+  const activeFontFamily =
+    Platform.OS === "web"
+      ? fontStyle === "serif"
+        ? 'Georgia, "Times New Roman", serif'
+        : fontStyle === "mono"
+          ? 'ui-monospace, SFMono-Regular, Menlo, monospace'
+          : '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+      : fontStyle === "serif"
+        ? "serif"
+        : fontStyle === "mono"
+          ? "monospace"
+          : undefined;
+
+  const textStyleOverrides = {
+    fontFamily: activeFontFamily,
+    fontSize: headingLevel === 1 ? 22 : headingLevel === 2 ? 18 : verseMode ? 15.5 : 15,
+    fontWeight: (isBold || headingLevel > 0 ? "800" : "400") as "800" | "400",
+    fontStyle: (isItalic || verseMode ? "italic" : "normal") as "italic" | "normal",
+    textDecorationLine: (isUnderline && isStrike
+      ? "underline line-through"
+      : isUnderline
+        ? "underline"
+        : isStrike
+          ? "line-through"
+          : "none") as "none" | "underline" | "line-through" | "underline line-through",
+    textAlign,
+    color: inkColor,
+    lineHeight: headingLevel === 1 ? 30 : verseMode ? 28 : 28,
+  };
+
+  const ruledLinesBg =
+    Platform.OS === "web"
+      ? ({
+          backgroundImage:
+            "repeating-linear-gradient(to bottom, transparent 0px, transparent 27px, rgba(255,235,205,0.065) 28px)",
+        } as object)
+      : {};
+
   return (
     <SafeAreaView
       edges={["top", "left", "right"]}
       className="flex-1"
       style={{ backgroundColor: "#000000" }}
     >
+      {/* Top Bar */}
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          paddingHorizontal: 14,
+          paddingVertical: 10,
+          borderBottomWidth: 1,
+          borderBottomColor: "#1b1917",
+          backgroundColor: "#000000",
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          <Pressable
+            onPress={() => setDrawerOpen((v) => !v)}
+            accessibilityLabel="Toggle entries drawer"
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 9,
+              borderWidth: 1,
+              borderColor: drawerOpen ? "#fa8231" : "#2b2824",
+              backgroundColor: drawerOpen ? "rgba(250,130,49,0.12)" : "#121110",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <PanelLeft size={16} color={drawerOpen ? "#fa8231" : "#e6dfd4"} />
+          </Pressable>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+            <NotebookPen size={18} color="#fa8231" />
+            <Text style={{ fontSize: 18, fontWeight: "900", color: "#f5f0e6", letterSpacing: -0.3 }}>
+              Journal
+            </Text>
+          </View>
+        </View>
+
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 5,
+            borderRadius: 999,
+            borderWidth: 1,
+            borderColor: "#3d2c20",
+            backgroundColor: "#181412",
+            paddingHorizontal: 11,
+            paddingVertical: 5,
+          }}
+        >
+          <Flame size={13} color="#fa8231" />
+          <Text style={{ fontSize: 11.5, fontWeight: "700", color: "#f5f0e6" }}>
+            <Text style={{ color: "#fa8231", fontWeight: "900" }}>{streak}</Text> day streak
+          </Text>
+        </View>
+      </View>
+
+      {/* Slide-out Entries Drawer inside same single screen */}
+      {drawerOpen && isAuthenticated ? (
+        <View
+          style={{
+            borderBottomWidth: 1,
+            borderBottomColor: "#2b241f",
+            backgroundColor: "#0e0c0b",
+            paddingHorizontal: 14,
+            paddingVertical: 12,
+            gap: 8,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+            <Text style={{ fontSize: 11, fontWeight: "800", color: "#9e9488", letterSpacing: 0.8 }}>
+              PAGES ({entries.length})
+            </Text>
+            <Pressable
+              onPress={startNewPage}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: "#fa8231",
+                backgroundColor: "rgba(250,130,49,0.12)",
+                paddingHorizontal: 10,
+                paddingVertical: 4,
+              }}
+            >
+              <Plus size={12} color="#fa8231" />
+              <Text style={{ fontSize: 11, fontWeight: "800", color: "#fa8231" }}>New Page</Text>
+            </Pressable>
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {entries.map((entry) => {
+              const sel = viewingEntry?.id === entry.id;
+              return (
+                <Pressable
+                  key={entry.id}
+                  onPress={() => {
+                    setViewingEntry(entry);
+                    setTitle(entry.title);
+                    setDrawerOpen(false);
+                  }}
+                  style={{
+                    minWidth: 140,
+                    maxWidth: 190,
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: sel ? "#fa8231" : "#2c2620",
+                    backgroundColor: sel ? "#1e1712" : "#151210",
+                    paddingHorizontal: 11,
+                    paddingVertical: 8,
+                    gap: 2,
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      fontSize: 10,
+                      fontWeight: "800",
+                      color: sel ? "#fa8231" : "#8f8578",
+                      fontFamily: Platform.OS === "web" ? "ui-monospace, monospace" : "monospace",
+                    }}
+                  >
+                    {entry.entry_date}
+                  </Text>
+                  <Text numberOfLines={1} style={{ fontSize: 12.5, fontWeight: "700", color: "#f5f0e6" }}>
+                    {entry.title}
+                  </Text>
+                </Pressable>
+              );
+            })}
+            {entries.length === 0 ? (
+              <Text style={{ fontSize: 12, color: "#787066", paddingVertical: 6 }}>
+                No saved pages yet.
+              </Text>
+            ) : null}
+          </ScrollView>
+        </View>
+      ) : null}
+
       <ScrollView
         className="flex-1"
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
-          paddingHorizontal: 16,
-          paddingTop: 12,
-          paddingBottom: 64,
+          paddingHorizontal: isWide ? 24 : 10,
+          paddingTop: 14,
+          paddingBottom: 92,
           alignItems: "center",
         }}
       >
-        <View style={{ width: "100%", maxWidth: 820, gap: 14 }}>
-          {/* Header */}
+        {!isAuthenticated ? (
           <View
             style={{
-              flexDirection: "row",
+              width: "100%",
+              maxWidth: 680,
+              borderRadius: 16,
+              borderWidth: 1.4,
+              borderStyle: "dashed",
+              borderColor: "#2e2c2a",
+              backgroundColor: "#12100e",
+              padding: 40,
               alignItems: "center",
-              justifyContent: "space-between",
+              gap: 12,
+              marginTop: 20,
             }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-              <Pressable
-                onPress={() =>
-                  router.canGoBack() ? router.back() : router.replace("/")
-                }
+            <Lock size={28} color="#c8a34b" />
+            <Text style={{ fontSize: 15, fontWeight: "800", color: "#f5f0e6" }}>
+              Sign in to open your private Journal
+            </Text>
+            <Pressable
+              onPress={() => router.push({ pathname: "/auth", params: { next: "/journal" } })}
+              style={{
+                borderRadius: 999,
+                backgroundColor: "#fa8231",
+                paddingHorizontal: 22,
+                paddingVertical: 10,
+              }}
+            >
+              <Text style={{ fontSize: 13, fontWeight: "800", color: "#000000" }}>
+                Sign In
+              </Text>
+            </Pressable>
+          </View>
+        ) : (
+          /* CLASSIC RULED NOTEBOOK SHEET */
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 920,
+              minHeight: 560,
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: "#2b241f",
+              backgroundColor: "#151210",
+              overflow: "hidden",
+              position: "relative",
+              paddingLeft: isWide ? 56 : 36,
+              paddingRight: isWide ? 36 : 16,
+              paddingTop: 22,
+              paddingBottom: 16,
+              justifyContent: "space-between",
+              ...(ruledLinesBg as object),
+            }}
+          >
+            {/* Vertical faint red margin line */}
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                top: 0,
+                bottom: 0,
+                left: isWide ? 38 : 22,
+                width: 1,
+                backgroundColor: "rgba(200,72,72,0.36)",
+              }}
+            />
+
+            <View style={{ gap: 12 }}>
+              {/* Header: subject : ... | date : RED RUBBER STAMP */}
+              <View
                 style={{
-                  width: 38,
-                  height: 38,
-                  borderRadius: 19,
-                  backgroundColor: "#131315",
-                  borderWidth: 1.3,
-                  borderColor: "#2e2c2a",
-                  alignItems: "center",
-                  justifyContent: "center",
+                  flexDirection: "row",
+                  alignItems: "flex-start",
+                  justifyContent: "space-between",
+                  gap: 12,
                 }}
               >
-                <ArrowLeft size={18} color="#f5f0e6" />
-              </Pressable>
-              <View>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-                  <NotebookPen size={18} color="#fa8231" />
+                <View style={{ flex: 1 }}>
                   <Text
                     style={{
-                      fontSize: 21,
-                      fontWeight: "900",
-                      color: "#f5f0e6",
-                      letterSpacing: -0.3,
+                      fontSize: 10.5,
+                      color: "#8e8478",
+                      fontFamily: Platform.OS === "web" ? "ui-monospace, monospace" : "monospace",
+                      marginBottom: 4,
                     }}
                   >
-                    Journal
+                    subject :
                   </Text>
-                </View>
-                <Svg width={68} height={6} viewBox="0 0 68 6">
-                  <Path
-                    d="M1 3 Q9 0 17 3 T34 3 T51 3 T67 3"
-                    fill="none"
-                    stroke="#fa8231"
-                    strokeWidth={2}
-                    strokeLinecap="round"
+                  <TextInput
+                    value={title}
+                    onChangeText={(t) => {
+                      setTitle(t);
+                      if (viewingEntry) setViewingEntry(null);
+                    }}
+                    placeholder="My Journey"
+                    placeholderTextColor="#5d544b"
+                    style={{
+                      fontSize: isWide ? 24 : 20,
+                      fontStyle: "italic",
+                      fontFamily: Platform.OS === "web" ? 'Georgia, "Times New Roman", serif' : "serif",
+                      color: "#f5f0e6",
+                      borderBottomWidth: 1,
+                      borderBottomColor: "#4a4037",
+                      borderStyle: "dashed",
+                      paddingBottom: 4,
+                    }}
                   />
-                </Svg>
+                </View>
+
+                <View style={{ alignItems: "flex-end", gap: 6 }}>
+                  <Text
+                    style={{
+                      fontSize: 10.5,
+                      color: "#8e8478",
+                      fontFamily: Platform.OS === "web" ? "ui-monospace, monospace" : "monospace",
+                    }}
+                  >
+                    date :
+                  </Text>
+                  <View
+                    style={{
+                      borderWidth: 1.8,
+                      borderColor: "#cf4b4b",
+                      backgroundColor: "rgba(207,75,75,0.06)",
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      transform: [{ rotate: "-3.5deg" }],
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: "#e06060",
+                        fontSize: isWide ? 12 : 10.5,
+                        fontWeight: "800",
+                        letterSpacing: 1.3,
+                        fontFamily: Platform.OS === "web" ? "ui-monospace, monospace" : "monospace",
+                      }}
+                    >
+                      {formatStampDate(activeDateIso)}
+                    </Text>
+                  </View>
+                </View>
               </View>
-            </View>
 
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 5,
-                borderRadius: 999,
-                borderWidth: 1,
-                borderColor: "rgba(110,231,183,0.35)",
-                backgroundColor: "rgba(110,231,183,0.08)",
-                paddingHorizontal: 11,
-                paddingVertical: 5,
-              }}
-            >
-              <Lock size={12} color="#6ee7b7" />
-              <Text style={{ fontSize: 11, fontWeight: "700", color: "#6ee7b7" }}>
-                Private
-              </Text>
-            </View>
-          </View>
-
-          {!isAuthenticated ? (
-            <View
-              style={{
-                borderRadius: 22,
-                borderWidth: 1.4,
-                borderStyle: "dashed",
-                borderColor: "#2e2c2a",
-                backgroundColor: "#0e0e10",
-                padding: 40,
-                alignItems: "center",
-                gap: 12,
-                marginTop: 12,
-              }}
-            >
-              <Lock size={28} color="#c8a34b" />
-              <Text style={{ fontSize: 15, fontWeight: "800", color: "#f5f0e6" }}>
-                Sign in to open your private Journal
-              </Text>
-              <Pressable
-                onPress={() => router.push({ pathname: "/auth", params: { next: "/journal" } })}
+              {/* Tags + Save Row */}
+              <View
                 style={{
-                  borderRadius: 999,
-                  backgroundColor: "#fa8231",
-                  paddingHorizontal: 22,
-                  paddingVertical: 10,
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
                 }}
               >
-                <Text style={{ fontSize: 13, fontWeight: "800", color: "#ffffff" }}>
-                  Sign In
-                </Text>
-              </Pressable>
-            </View>
-          ) : (
-            <>
-              {/* BENTO MIND GRID */}
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-                {/* Tile 1: Writing Streak + 7-day Sparkline */}
-                <View
+                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, flex: 1 }}>
+                  <TextInput
+                    value={tagInput}
+                    onChangeText={setTagInput}
+                    onSubmitEditing={handleAddTag}
+                    placeholder="Add tags — press Enter"
+                    placeholderTextColor="#7a7064"
+                    style={{
+                      minWidth: 165,
+                      fontSize: 12,
+                      color: "#e6dfd4",
+                      backgroundColor: "#1d1916",
+                      borderWidth: 1,
+                      borderColor: "#302923",
+                      borderRadius: 6,
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                    }}
+                  />
+                  {tags.map((tag) => (
+                    <Pressable
+                      key={tag}
+                      onPress={() => setTags((prev) => prev.filter((t) => t !== tag))}
+                      style={{
+                        borderRadius: 5,
+                        borderWidth: 1,
+                        borderColor: "#3a3027",
+                        backgroundColor: "#211c17",
+                        paddingHorizontal: 8,
+                        paddingVertical: 3,
+                      }}
+                    >
+                      <Text style={{ fontSize: 11, color: "#c8a34b" }}>#{tag} ×</Text>
+                    </Pressable>
+                  ))}
+                </View>
+
+                <Pressable
+                  onPress={() => void handleSave()}
+                  disabled={saving}
                   style={{
-                    flexGrow: 1,
-                    flexBasis: isWide ? "48%" : "100%",
-                    borderRadius: 20,
-                    borderWidth: 1.3,
-                    borderColor: "#2e2c2a",
-                    backgroundColor: "#131315",
-                    padding: 16,
-                    gap: 10,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    borderRadius: 7,
+                    borderWidth: 1,
+                    borderColor: "#383029",
+                    backgroundColor: "#1c1815",
+                    paddingHorizontal: 12,
+                    paddingVertical: 6,
                   }}
                 >
-                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                    <Text style={{ fontSize: 10.5, fontWeight: "800", color: "#9e9890", letterSpacing: 0.7 }}>
-                      WRITING STREAK
-                    </Text>
-                    <Flame size={16} color="#fa8231" />
-                  </View>
-                  <Text style={{ fontSize: 30, fontWeight: "900", color: "#fa8231" }}>
-                    {streak} {streak === 1 ? "day" : "days"}
+                  <Save size={13} color="#e6dfd4" />
+                  <Text style={{ fontSize: 12, fontWeight: "700", color: "#e6dfd4" }}>
+                    {saving ? "Saving…" : "Save"}
                   </Text>
-                  <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 6, height: 44 }}>
-                    {sparkBars.map((b) => (
-                      <View
-                        key={b.iso}
+                </Pressable>
+              </View>
+
+              {/* Notice Toast */}
+              {notice ? (
+                <View
+                  style={{
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: notice.isError ? "rgba(239,68,68,0.45)" : "rgba(110,231,183,0.45)",
+                    backgroundColor: notice.isError ? "rgba(239,68,68,0.12)" : "rgba(110,231,183,0.1)",
+                    paddingHorizontal: 12,
+                    paddingVertical: 7,
+                  }}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: notice.isError ? "#fca5a5" : "#6ee7b7" }}>
+                    {notice.text}
+                  </Text>
+                </View>
+              ) : null}
+
+              {/* Classic Black Formatting Toolbar */}
+              {!viewingEntry ? (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    gap: 4,
+                    backgroundColor: "#060607",
+                    borderWidth: 1,
+                    borderColor: "#26221e",
+                    borderRadius: 8,
+                    paddingHorizontal: 8,
+                    paddingVertical: 6,
+                  }}
+                >
+                  {[
+                    { key: "b", active: isBold, onPress: () => setIsBold((v) => !v), node: <Bold size={13} color={isBold ? "#fa8231" : "#e5dfd5"} /> },
+                    { key: "i", active: isItalic, onPress: () => setIsItalic((v) => !v), node: <Italic size={13} color={isItalic ? "#fa8231" : "#e5dfd5"} /> },
+                    { key: "u", active: isUnderline, onPress: () => setIsUnderline((v) => !v), node: <Underline size={13} color={isUnderline ? "#fa8231" : "#e5dfd5"} /> },
+                    { key: "s", active: isStrike, onPress: () => setIsStrike((v) => !v), node: <Strikethrough size={13} color={isStrike ? "#fa8231" : "#e5dfd5"} /> },
+                  ].map((btn) => (
+                    <Pressable
+                      key={btn.key}
+                      onPress={btn.onPress}
+                      style={{
+                        paddingHorizontal: 7,
+                        paddingVertical: 5,
+                        borderRadius: 5,
+                        backgroundColor: btn.active ? "#261c14" : "transparent",
+                      }}
+                    >
+                      {btn.node}
+                    </Pressable>
+                  ))}
+
+                  <View style={{ width: 1, height: 16, backgroundColor: "#2d2823", marginHorizontal: 3 }} />
+
+                  <Pressable
+                    onPress={() => setHeadingLevel((v) => (v === 1 ? 0 : 1))}
+                    style={{
+                      paddingHorizontal: 7,
+                      paddingVertical: 4,
+                      borderRadius: 5,
+                      backgroundColor: headingLevel === 1 ? "#261c14" : "transparent",
+                    }}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: "800", color: headingLevel === 1 ? "#fa8231" : "#e5dfd5" }}>H1</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setHeadingLevel((v) => (v === 2 ? 0 : 2))}
+                    style={{
+                      paddingHorizontal: 7,
+                      paddingVertical: 4,
+                      borderRadius: 5,
+                      backgroundColor: headingLevel === 2 ? "#261c14" : "transparent",
+                    }}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: "800", color: headingLevel === 2 ? "#fa8231" : "#e5dfd5" }}>H2</Text>
+                  </Pressable>
+
+                  <Pressable onPress={() => handleInsertPrefix("• ")} style={{ paddingHorizontal: 6, paddingVertical: 5 }}>
+                    <List size={14} color="#e5dfd5" />
+                  </Pressable>
+                  <Pressable onPress={() => handleInsertPrefix("1. ")} style={{ paddingHorizontal: 6, paddingVertical: 5 }}>
+                    <ListOrdered size={14} color="#e5dfd5" />
+                  </Pressable>
+                  <Pressable onPress={() => handleInsertPrefix("> ")} style={{ paddingHorizontal: 6, paddingVertical: 5 }}>
+                    <Quote size={13} color="#e5dfd5" />
+                  </Pressable>
+
+                  <View style={{ width: 1, height: 16, backgroundColor: "#2d2823", marginHorizontal: 3 }} />
+
+                  <Pressable onPress={() => setTextAlign("left")} style={{ paddingHorizontal: 5, paddingVertical: 5 }}>
+                    <AlignLeft size={13} color={textAlign === "left" ? "#fa8231" : "#bdb6ab"} />
+                  </Pressable>
+                  <Pressable onPress={() => setTextAlign("center")} style={{ paddingHorizontal: 5, paddingVertical: 5 }}>
+                    <AlignCenter size={13} color={textAlign === "center" ? "#fa8231" : "#bdb6ab"} />
+                  </Pressable>
+
+                  <View style={{ width: 1, height: 16, backgroundColor: "#2d2823", marginHorizontal: 3 }} />
+
+                  <Pressable
+                    onPress={() => setVerseMode((v) => !v)}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 4,
+                      paddingHorizontal: 8,
+                      paddingVertical: 4,
+                      borderRadius: 5,
+                      backgroundColor: verseMode ? "rgba(200,163,75,0.18)" : "transparent",
+                      borderWidth: verseMode ? 1 : 0,
+                      borderColor: "#c8a34b",
+                    }}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: "700", color: verseMode ? "#c8a34b" : "#e5dfd5" }}>
+                      Verse
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={cycleFont}
+                    style={{ paddingHorizontal: 7, paddingVertical: 4, borderRadius: 5 }}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: "700", color: "#e5dfd5" }}>
+                      T {fontStyle === "serif" ? "Serif" : fontStyle === "mono" ? "Mono" : "Sans"}
+                    </Text>
+                  </Pressable>
+
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginLeft: 4 }}>
+                    {INK_COLORS.map((hex) => (
+                      <Pressable
+                        key={hex}
+                        onPress={() => setInkColor(hex)}
                         style={{
-                          flex: 1,
-                          height: `${b.pct}%`,
-                          borderRadius: 5,
-                          backgroundColor: b.active ? "#fa8231" : "rgba(200,163,75,0.22)",
+                          width: 15,
+                          height: 15,
+                          borderRadius: 8,
+                          backgroundColor: hex,
+                          borderWidth: inkColor === hex ? 2 : 0,
+                          borderColor: "#ffffff",
                         }}
                       />
                     ))}
                   </View>
                 </View>
-
-                {/* Tile 2: Glowing Mood Orb */}
-                <View
-                  style={{
-                    flexGrow: 1,
-                    flexBasis: isWide ? "48%" : "100%",
-                    borderRadius: 20,
-                    borderWidth: 1.3,
-                    borderColor: "#2e2c2a",
-                    backgroundColor: "#131315",
-                    padding: 16,
-                    justifyContent: "space-between",
-                    gap: 12,
-                  }}
-                >
-                  <Text style={{ fontSize: 10.5, fontWeight: "800", color: "#9e9890", letterSpacing: 0.7 }}>
-                    CURRENT MOOD ORB
+              ) : (
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                  <Text style={{ fontSize: 11, color: "#c8a34b", fontWeight: "700" }}>
+                    Viewing saved page
                   </Text>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
-                    <View
-                      style={{
-                        width: 56,
-                        height: 56,
-                        borderRadius: 28,
-                        backgroundColor: latestMoodObj.color,
-                        shadowColor: latestMoodObj.color,
-                        shadowOpacity: 0.6,
-                        shadowRadius: 18,
-                        elevation: 8,
-                        borderWidth: 2,
-                        borderColor: "rgba(255,255,255,0.28)",
-                      }}
-                    />
-                    <View style={{ flex: 1, gap: 4 }}>
-                      <Text style={{ fontSize: 20, fontWeight: "900", color: "#ffffff" }}>
-                        {latestMoodObj.label}
-                      </Text>
-                      <Text style={{ fontSize: 12, color: "#9e9890" }}>
-                        Energy {latestEnergy}%
-                      </Text>
-                      <View style={{ height: 6, borderRadius: 3, backgroundColor: "#0a0a0b", overflow: "hidden" }}>
-                        <View
-                          style={{
-                            width: `${latestEnergy}%`,
-                            height: 6,
-                            borderRadius: 3,
-                            backgroundColor: latestMoodObj.color,
-                          }}
-                        />
-                      </View>
-                    </View>
-                  </View>
+                  <Pressable onPress={startNewPage}>
+                    <Text style={{ fontSize: 11.5, fontWeight: "800", color: "#fa8231" }}>
+                      + Write new page
+                    </Text>
+                  </Pressable>
                 </View>
+              )}
 
-                {/* Tile 3 (Wide): Multi-Block Journal Composer (Text, Photos, ≤30s Videos, Voice Notes) */}
-                <View
-                  style={{
-                    width: "100%",
-                    borderRadius: 22,
-                    borderWidth: 1.4,
-                    borderColor: "#2e2c2a",
-                    backgroundColor: "#131315",
-                    padding: 16,
-                    gap: 12,
-                    position: "relative",
-                  }}
-                >
-                  <Text style={{ fontSize: 10.5, fontWeight: "800", color: "#c8a34b", letterSpacing: 0.7 }}>
-                    30-SECOND CHECK-IN
-                  </Text>
-
-                  {notice ? (
-                    <View
-                      style={{
-                        borderRadius: 10,
-                        borderWidth: 1,
-                        borderColor: notice.isError
-                          ? "rgba(239,68,68,0.45)"
-                          : "rgba(110,231,183,0.45)",
-                        backgroundColor: notice.isError
-                          ? "rgba(239,68,68,0.12)"
-                          : "rgba(110,231,183,0.1)",
-                        paddingHorizontal: 11,
-                        paddingVertical: 7,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 12,
-                          fontWeight: "600",
-                          color: notice.isError ? "#fca5a5" : "#6ee7b7",
-                        }}
-                      >
-                        {notice.text}
-                      </Text>
-                    </View>
-                  ) : null}
-
-                  <TextInput
-                    value={title}
-                    onChangeText={setTitle}
-                    placeholder="Title (optional)"
-                    placeholderTextColor="#6e6a64"
-                    style={{
-                      fontSize: 16,
-                      fontWeight: "800",
-                      color: "#ffffff",
-                      paddingVertical: 4,
-                    }}
-                  />
-
-                  {/* Ordered Mixed Blocks Stack */}
-                  <View style={{ gap: 10 }}>
-                    {blocks.map((block, idx) => (
-                      <View
-                        key={block.id}
-                        style={{
-                          borderRadius: 14,
-                          borderWidth: 1.2,
-                          borderColor: "#262523",
-                          backgroundColor: "#0a0a0b",
-                          padding: 10,
-                          gap: 8,
-                        }}
-                      >
-                        {/* Block Header Controls (Reorder + Delete) */}
-                        <View
+              {/* Content Area: Either viewing a saved entry OR editing current page */}
+              {viewingEntry ? (
+                <View style={{ gap: 16, paddingVertical: 8, minHeight: 260 }}>
+                  {viewingEntry.blocks.map((blk) => {
+                    if (blk.type === "text") {
+                      return (
+                        <Text
+                          key={blk.id}
                           style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            justifyContent: "space-between",
+                            ...textStyleOverrides,
+                            color: "#e9e1d5",
                           }}
                         >
-                          <Text style={{ fontSize: 10, fontWeight: "800", color: "#78736c", letterSpacing: 0.6 }}>
-                            {block.type === "text"
-                              ? "TEXT"
-                              : block.type === "audio"
-                                ? `VOICE NOTE · ${formatSec(block.durationSec)}`
-                                : block.mediaKind === "video"
-                                  ? "VIDEO"
-                                  : "PHOTO"}
+                          {blk.text}
+                        </Text>
+                      );
+                    }
+                    if (blk.type === "audio" && blk.url) {
+                      return (
+                        <View
+                          key={blk.id}
+                          style={{
+                            borderRadius: 10,
+                            borderWidth: 1,
+                            borderColor: "#332a23",
+                            backgroundColor: "#1d1916",
+                            padding: 10,
+                            gap: 5,
+                            maxWidth: 420,
+                          }}
+                        >
+                          <Text style={{ fontSize: 10.5, fontWeight: "700", color: "#c8a34b" }}>
+                            Voice memo{blk.durationSec ? ` · ${formatSec(blk.durationSec)}` : ""}
                           </Text>
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                            {idx > 0 ? (
-                              <Pressable onPress={() => moveBlock(idx, -1)} hitSlop={6}>
-                                <ArrowUp size={13} color="#9e9890" />
-                              </Pressable>
-                            ) : null}
-                            {idx < blocks.length - 1 ? (
-                              <Pressable onPress={() => moveBlock(idx, 1)} hitSlop={6}>
-                                <ArrowDown size={13} color="#9e9890" />
-                              </Pressable>
-                            ) : null}
-                            <Pressable onPress={() => removeBlock(block.id)} hitSlop={6}>
-                              <X size={14} color="#9e9890" />
-                            </Pressable>
-                          </View>
+                          {Platform.OS === "web"
+                            ? React.createElement("audio", {
+                                src: blk.url,
+                                controls: true,
+                                preload: "auto",
+                                style: { width: "100%", height: 38, display: "block" },
+                              })
+                            : null}
                         </View>
-
-                        {block.type === "text" ? (
-                          <TextInput
-                            value={block.text}
-                            onChangeText={(t) => updateTextBlock(block.id, t)}
-                            placeholder="Write your thought…"
-                            placeholderTextColor="#6e6a64"
-                            multiline
-                            textAlignVertical="top"
+                      );
+                    }
+                    if (blk.type === "media" && blk.url) {
+                      return (
+                        <View
+                          key={blk.id}
+                          style={{
+                            alignSelf: "flex-start",
+                            backgroundColor: "#231e19",
+                            padding: 8,
+                            paddingBottom: 20,
+                            borderWidth: 1,
+                            borderColor: "#362e27",
+                            transform: [{ rotate: "-1.5deg" }],
+                            marginTop: 10,
+                            maxWidth: 320,
+                            position: "relative",
+                          }}
+                        >
+                          {/* Golden masking tape */}
+                          <View
                             style={{
-                              minHeight: 62,
-                              fontSize: 14.5,
-                              color: "#e8dec8",
-                              lineHeight: 21,
+                              position: "absolute",
+                              top: -9,
+                              alignSelf: "center",
+                              width: 56,
+                              height: 16,
+                              backgroundColor: "rgba(200,163,75,0.78)",
+                              transform: [{ rotate: "2deg" }],
+                              zIndex: 5,
                             }}
                           />
-                        ) : block.type === "media" ? (
-                          <View style={{ borderRadius: 10, overflow: "hidden", backgroundColor: "#000000" }}>
-                            {block.mediaKind === "video" && Platform.OS === "web" ? (
-                              React.createElement("video", {
-                                src: block.uri,
-                                controls: true,
-                                playsInline: true,
-                                style: {
-                                  width: "100%",
-                                  maxHeight: 260,
-                                  objectFit: "contain",
-                                  display: "block",
-                                  backgroundColor: "#000000",
-                                },
-                              })
-                            ) : (
-                              <Image
-                                source={{ uri: block.uri }}
-                                style={{ width: "100%", height: 220 }}
-                                resizeMode="cover"
-                              />
-                            )}
-                          </View>
-                        ) : Platform.OS === "web" ? (
-                          React.createElement("audio", {
-                            src: block.uri,
-                            controls: true,
-                            preload: "auto",
-                            style: { width: "100%", height: 40, display: "block" },
-                          })
-                        ) : (
-                          <Text style={{ fontSize: 12.5, color: "#c8a34b" }}>
-                            Voice recording ({formatSec(block.durationSec)})
+                          {blk.mediaKind === "video" && Platform.OS === "web" ? (
+                            React.createElement("video", {
+                              src: blk.url,
+                              controls: true,
+                              playsInline: true,
+                              preload: "metadata",
+                              style: {
+                                width: 290,
+                                maxWidth: "100%",
+                                maxHeight: 240,
+                                objectFit: "contain",
+                                display: "block",
+                                backgroundColor: "#000000",
+                              },
+                            })
+                          ) : (
+                            <Image
+                              source={{ uri: blk.url }}
+                              style={{ width: 290, height: 210, maxWidth: "100%" }}
+                              resizeMode="cover"
+                            />
+                          )}
+                        </View>
+                      );
+                    }
+                    return null;
+                  })}
+                </View>
+              ) : (
+                <View style={{ gap: 12, paddingVertical: 6, minHeight: 260 }}>
+                  {blocks.map((block, idx) => (
+                    <View key={block.id} style={{ position: "relative" }}>
+                      {block.type === "text" ? (
+                        <TextInput
+                          value={block.text}
+                          onChangeText={(t) => updateTextBlock(block.id, t)}
+                          placeholder={
+                            idx === 0
+                              ? "Begin writing your thoughts here… (Shift+Enter for soft break, Verse mode preserves poems & shayari)"
+                              : "Continue writing…"
+                          }
+                          placeholderTextColor="#5d544b"
+                          multiline
+                          textAlignVertical="top"
+                          style={{
+                            minHeight: idx === 0 ? 180 : 68,
+                            ...textStyleOverrides,
+                            paddingRight: 26,
+                          }}
+                        />
+                      ) : block.type === "media" ? (
+                        /* Taped Polaroid Frame for Photos & ≤30s Videos */
+                        <View
+                          style={{
+                            alignSelf: "flex-start",
+                            backgroundColor: "#231e19",
+                            padding: 8,
+                            paddingBottom: 20,
+                            borderWidth: 1,
+                            borderColor: "#362e27",
+                            transform: [{ rotate: idx % 2 === 0 ? "-1.5deg" : "1.2deg" }],
+                            marginTop: 12,
+                            maxWidth: 320,
+                            position: "relative",
+                          }}
+                        >
+                          <View
+                            style={{
+                              position: "absolute",
+                              top: -9,
+                              alignSelf: "center",
+                              width: 56,
+                              height: 16,
+                              backgroundColor: "rgba(200,163,75,0.78)",
+                              transform: [{ rotate: "2deg" }],
+                              zIndex: 5,
+                            }}
+                          />
+                          {block.mediaKind === "video" && Platform.OS === "web" ? (
+                            React.createElement("video", {
+                              src: block.uri,
+                              controls: true,
+                              playsInline: true,
+                              style: {
+                                width: 290,
+                                maxWidth: "100%",
+                                maxHeight: 240,
+                                objectFit: "contain",
+                                display: "block",
+                                backgroundColor: "#000000",
+                              },
+                            })
+                          ) : (
+                            <Image
+                              source={{ uri: block.uri }}
+                              style={{ width: 290, height: 210, maxWidth: "100%" }}
+                              resizeMode="cover"
+                            />
+                          )}
+                        </View>
+                      ) : (
+                        /* Inline Voice Memo Card */
+                        <View
+                          style={{
+                            borderRadius: 10,
+                            borderWidth: 1,
+                            borderColor: "#332a23",
+                            backgroundColor: "#1d1916",
+                            padding: 10,
+                            gap: 5,
+                            maxWidth: 440,
+                          }}
+                        >
+                          <Text style={{ fontSize: 10.5, fontWeight: "700", color: "#c8a34b" }}>
+                            Voice memo · {formatSec(block.durationSec)}
                           </Text>
-                        )}
-                      </View>
+                          {Platform.OS === "web" ? (
+                            React.createElement("audio", {
+                              src: block.uri,
+                              controls: true,
+                              preload: "auto",
+                              style: { width: "100%", height: 38, display: "block" },
+                            })
+                          ) : null}
+                        </View>
+                      )}
+
+                      {/* Subtle block controls */}
+                      {blocks.length > 1 || block.type !== "text" ? (
+                        <View
+                          style={{
+                            position: "absolute",
+                            top: 4,
+                            right: 2,
+                            flexDirection: "row",
+                            gap: 5,
+                            backgroundColor: "rgba(18,16,14,0.85)",
+                            borderRadius: 6,
+                            paddingHorizontal: 5,
+                            paddingVertical: 3,
+                          }}
+                        >
+                          {idx > 0 ? (
+                            <Pressable onPress={() => moveBlock(idx, -1)} hitSlop={6}>
+                              <ArrowUp size={12} color="#9e9488" />
+                            </Pressable>
+                          ) : null}
+                          {idx < blocks.length - 1 ? (
+                            <Pressable onPress={() => moveBlock(idx, 1)} hitSlop={6}>
+                              <ArrowDown size={12} color="#9e9488" />
+                            </Pressable>
+                          ) : null}
+                          <Pressable onPress={() => removeBlock(block.id)} hitSlop={6}>
+                            <X size={12} color="#e06060" />
+                          </Pressable>
+                        </View>
+                      ) : null}
+                    </View>
+                  ))}
+
+                  <Text style={{ fontSize: 11, color: "#787066", marginTop: 4 }}>
+                    Tip: Add Photo, ≤30s Video, or Voice memo inline — Verse mode preserves spaces for poems &amp; shayari.
+                  </Text>
+                </View>
+              )}
+
+              {/* Live Audio Waveform Recorder Strip */}
+              {isRecording ? (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    borderRadius: 12,
+                    borderWidth: 1.2,
+                    borderColor: "rgba(239,68,68,0.55)",
+                    backgroundColor: "rgba(239,68,68,0.1)",
+                    paddingHorizontal: 14,
+                    paddingVertical: 10,
+                  }}
+                >
+                  <View style={{ gap: 2 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+                      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: "#ef4444" }} />
+                      <Text style={{ fontSize: 12, fontWeight: "800", color: "#fca5a5" }}>
+                        REC {formatSec(recordSeconds)}
+                      </Text>
+                    </View>
+                    {activeMicLabel ? (
+                      <Text numberOfLines={1} style={{ fontSize: 9.5, color: "#9e9890", maxWidth: 140 }}>
+                        {activeMicLabel}
+                      </Text>
+                    ) : null}
+                  </View>
+
+                  <View
+                    style={{
+                      flex: 1,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 3,
+                      height: 26,
+                    }}
+                  >
+                    {waveBars.map((pct, i) => (
+                      <View
+                        key={i}
+                        style={{
+                          width: 4,
+                          height: `${pct}%`,
+                          borderRadius: 2,
+                          backgroundColor: i % 2 === 0 ? "#fa8231" : "#fca5a5",
+                        }}
+                      />
                     ))}
                   </View>
 
-                  {/* Live Audio Waveform Bar (visible while recording!) */}
-                  {isRecording ? (
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 12,
-                        borderRadius: 16,
-                        borderWidth: 1.3,
-                        borderColor: "rgba(239,68,68,0.55)",
-                        backgroundColor: "rgba(239,68,68,0.1)",
-                        paddingHorizontal: 14,
-                        paddingVertical: 11,
-                      }}
-                    >
-                      <View style={{ gap: 2 }}>
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                          <View
-                            style={{
-                              width: 9,
-                              height: 9,
-                              borderRadius: 5,
-                              backgroundColor: "#ef4444",
-                            }}
-                          />
-                          <Text style={{ fontSize: 12, fontWeight: "800", color: "#fca5a5" }}>
-                            REC {formatSec(recordSeconds)}
-                          </Text>
-                        </View>
-                        {activeMicLabel ? (
-                          <Text
-                            numberOfLines={1}
-                            style={{ fontSize: 9.5, color: "#9e9890", maxWidth: 140 }}
-                          >
-                            {activeMicLabel}
-                          </Text>
-                        ) : null}
-                      </View>
-
-                      <View
-                        style={{
-                          flex: 1,
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          gap: 3,
-                          height: 28,
-                        }}
-                      >
-                        {waveBars.map((pct, i) => (
-                          <View
-                            key={i}
-                            style={{
-                              width: 4,
-                              height: `${pct}%`,
-                              borderRadius: 2,
-                              backgroundColor: i % 2 === 0 ? "#fa8231" : "#fca5a5",
-                            }}
-                          />
-                        ))}
-                      </View>
-
-                      <Pressable
-                        onPress={() => void handleToggleVoiceRecord()}
-                        style={{
-                          borderRadius: 999,
-                          backgroundColor: "#ef4444",
-                          paddingHorizontal: 12,
-                          paddingVertical: 5,
-                        }}
-                      >
-                        <Text style={{ fontSize: 11.5, fontWeight: "800", color: "#ffffff" }}>
-                          Stop
-                        </Text>
-                      </Pressable>
-                    </View>
-                  ) : null}
-
-                  {/* Add Block Toolbar: + Text | + Media | Record Voice */}
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                    <Pressable
-                      onPress={addTextBlock}
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 6,
-                        borderRadius: 999,
-                        borderWidth: 1.2,
-                        borderColor: "#2e2c2a",
-                        backgroundColor: "#0a0a0b",
-                        paddingHorizontal: 12,
-                        paddingVertical: 7,
-                      }}
-                    >
-                      <Type size={14} color="#f5f0e6" />
-                      <Text style={{ fontSize: 12, fontWeight: "700", color: "#f5f0e6" }}>
-                        + Text
-                      </Text>
-                    </Pressable>
-
-                    <Pressable
-                      onPress={handleAddMedia}
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 6,
-                        borderRadius: 999,
-                        borderWidth: 1.2,
-                        borderColor: "#2e2c2a",
-                        backgroundColor: "#0a0a0b",
-                        paddingHorizontal: 12,
-                        paddingVertical: 7,
-                      }}
-                    >
-                      <ImagePlus size={14} color="#c8a34b" />
-                      <Text style={{ fontSize: 12, fontWeight: "700", color: "#f5f0e6" }}>
-                        + Media
-                      </Text>
-                    </Pressable>
-
-                    <Pressable
-                      onPress={() => void handleToggleVoiceRecord()}
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 6,
-                        borderRadius: 999,
-                        borderWidth: 1.2,
-                        borderColor: isRecording ? "#ef4444" : "#2e2c2a",
-                        backgroundColor: isRecording
-                          ? "rgba(239,68,68,0.18)"
-                          : "#0a0a0b",
-                        paddingHorizontal: 12,
-                        paddingVertical: 7,
-                      }}
-                    >
-                      {isRecording ? (
-                        <Square size={12} color="#fca5a5" fill="#fca5a5" />
-                      ) : (
-                        <Mic size={14} color="#fa8231" />
-                      )}
-                      <Text
-                        style={{
-                          fontSize: 12,
-                          fontWeight: "700",
-                          color: isRecording ? "#fca5a5" : "#f5f0e6",
-                        }}
-                      >
-                        {isRecording ? `Stop (${formatSec(recordSeconds)})` : "+ Voice"}
-                      </Text>
-                    </Pressable>
-                  </View>
-
-                  {/* Mood Pills */}
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={{ flexDirection: "row", gap: 7 }}
+                  <Pressable
+                    onPress={() => void handleToggleVoiceRecord()}
+                    style={{
+                      borderRadius: 999,
+                      backgroundColor: "#ef4444",
+                      paddingHorizontal: 12,
+                      paddingVertical: 5,
+                    }}
                   >
-                    {MOODS.map((m) => {
-                      const active = selectedMood === m.id;
-                      return (
-                        <Pressable
-                          key={m.id}
-                          onPress={() => setSelectedMood(m.id)}
-                          style={{
-                            borderRadius: 999,
-                            borderWidth: 1.2,
-                            borderColor: active ? m.color : "#2e2c2a",
-                            backgroundColor: active ? `${m.color}22` : "#0a0a0b",
-                            paddingHorizontal: 11,
-                            paddingVertical: 5,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              fontSize: 11.5,
-                              fontWeight: active ? "800" : "600",
-                              color: active ? m.color : "#b8b2a8",
-                            }}
-                          >
-                            {m.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
+                    <Text style={{ fontSize: 11.5, fontWeight: "800", color: "#ffffff" }}>Stop</Text>
+                  </Pressable>
+                </View>
+              ) : null}
+            </View>
 
-                  {/* Energy + Save Row */}
+            {/* Bottom Notebook Dock */}
+            <View style={{ marginTop: 20 }}>
+              <View
+                style={{
+                  borderTopWidth: 1,
+                  borderTopColor: "rgba(255,235,205,0.14)",
+                  borderStyle: "dashed",
+                  paddingTop: 12,
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                }}
+              >
+                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                  <Pressable
+                    onPress={handleAddMedia}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 5,
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                      borderRadius: 7,
+                      backgroundColor: "#1b1816",
+                      borderWidth: 1,
+                      borderColor: "#2e2925",
+                    }}
+                  >
+                    <ImagePlus size={14} color="#e5dfd5" />
+                    <Text style={{ fontSize: 12, fontWeight: "600", color: "#e5dfd5" }}>Photo</Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={handleAddMedia}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 5,
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                      borderRadius: 7,
+                      backgroundColor: "#1b1816",
+                      borderWidth: 1,
+                      borderColor: "#2e2925",
+                    }}
+                  >
+                    <Video size={14} color="#c8a34b" />
+                    <Text style={{ fontSize: 12, fontWeight: "600", color: "#e5dfd5" }}>30s</Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => void handleToggleVoiceRecord()}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 5,
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                      borderRadius: 7,
+                      backgroundColor: isRecording ? "rgba(239,68,68,0.16)" : "#1b1816",
+                      borderWidth: 1,
+                      borderColor: isRecording ? "#ef4444" : "#2e2925",
+                    }}
+                  >
+                    {isRecording ? (
+                      <Square size={12} color="#fca5a5" fill="#fca5a5" />
+                    ) : (
+                      <Mic size={14} color="#e5dfd5" />
+                    )}
+                    <Text style={{ fontSize: 12, fontWeight: "600", color: isRecording ? "#fca5a5" : "#e5dfd5" }}>
+                      {isRecording ? "Stop" : "Voice"}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={handleAiPrompt}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 5,
+                      paddingHorizontal: 11,
+                      paddingVertical: 6,
+                      borderRadius: 7,
+                      backgroundColor: "rgba(250,130,49,0.08)",
+                      borderWidth: 1,
+                      borderColor: "#fa8231",
+                    }}
+                  >
+                    <Sparkles size={13} color="#fa8231" />
+                    <Text style={{ fontSize: 12, fontWeight: "700", color: "#fa8231" }}>AI prompt</Text>
+                  </Pressable>
+
+                  {viewingEntry ? (
+                    <Pressable
+                      onPress={() => {
+                        void handleDelete(viewingEntry);
+                        startNewPage();
+                      }}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                        paddingHorizontal: 8,
+                        paddingVertical: 6,
+                      }}
+                    >
+                      <Trash2 size={13} color="#e06060" />
+                      <Text style={{ fontSize: 12, fontWeight: "600", color: "#e06060" }}>Delete</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                  <Text style={{ fontSize: 11.5, color: "#93887b" }}>
+                    {savedLabel} · {liveWordCount} words
+                  </Text>
                   <View
                     style={{
                       flexDirection: "row",
-                      flexWrap: "wrap",
                       alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 10,
+                      gap: 5,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: "#332c26",
+                      backgroundColor: "#1b1816",
+                      paddingHorizontal: 10,
+                      paddingVertical: 4,
                     }}
                   >
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                      {[25, 50, 75, 100].map((lvl) => (
-                        <Pressable
-                          key={lvl}
-                          onPress={() => setEnergy(lvl)}
-                          style={{
-                            borderRadius: 8,
-                            borderWidth: 1,
-                            borderColor: energy === lvl ? "#fa8231" : "#262523",
-                            backgroundColor: energy === lvl ? "rgba(250,130,49,0.16)" : "#0a0a0b",
-                            paddingHorizontal: 8,
-                            paddingVertical: 4,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              fontSize: 10.5,
-                              fontWeight: "700",
-                              color: energy === lvl ? "#fa8231" : "#78736c",
-                            }}
-                          >
-                            {lvl}%
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-
-                    <Pressable
-                      onPress={() => void handleSave()}
-                      disabled={saving}
-                      style={{
-                        borderRadius: 999,
-                        backgroundColor: "#fa8231",
-                        paddingHorizontal: 20,
-                        paddingVertical: 9,
-                      }}
-                    >
-                      <Text style={{ fontSize: 12.5, fontWeight: "800", color: "#ffffff" }}>
-                        {saving ? "Saving..." : "Save Entry ✦"}
-                      </Text>
-                    </Pressable>
+                    <Lock size={11} color="#9e9488" />
+                    <Text style={{ fontSize: 11, fontWeight: "700", color: "#e5dfd5" }}>Private</Text>
                   </View>
-
-                  {saving ? (
-                    <View
-                      style={{
-                        position: "absolute",
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        borderRadius: 22,
-                        backgroundColor: "rgba(0,0,0,0.72)",
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                    >
-                      <DoodleLoader size={42} label="Saving..." />
-                    </View>
-                  ) : null}
-                </View>
-
-                {/* Tile 4: Total Reflections */}
-                <View
-                  style={{
-                    flexGrow: 1,
-                    flexBasis: "47%",
-                    borderRadius: 20,
-                    borderWidth: 1.3,
-                    borderColor: "#2e2c2a",
-                    backgroundColor: "#131315",
-                    padding: 16,
-                    gap: 4,
-                  }}
-                >
-                  <Text style={{ fontSize: 10.5, fontWeight: "800", color: "#9e9890", letterSpacing: 0.7 }}>
-                    TOTAL REFLECTIONS
-                  </Text>
-                  <Text style={{ fontSize: 22, fontWeight: "900", color: "#c8a34b" }}>
-                    {entries.length} {entries.length === 1 ? "entry" : "entries"}
-                  </Text>
-                </View>
-
-                {/* Tile 5: Words This Month */}
-                <View
-                  style={{
-                    flexGrow: 1,
-                    flexBasis: "47%",
-                    borderRadius: 20,
-                    borderWidth: 1.3,
-                    borderColor: "#2e2c2a",
-                    backgroundColor: "#131315",
-                    padding: 16,
-                    gap: 4,
-                  }}
-                >
-                  <Text style={{ fontSize: 10.5, fontWeight: "800", color: "#9e9890", letterSpacing: 0.7 }}>
-                    WORDS THIS MONTH
-                  </Text>
-                  <Text style={{ fontSize: 22, fontWeight: "900", color: "#6ee7b7" }}>
-                    {wordsThisMonth.toLocaleString()}
-                  </Text>
                 </View>
               </View>
 
-              {/* Saved Entries List (renders exact mixed order of text, media & voice blocks!) */}
-              {isLoading ? (
-                <ActivityIndicator color="#fa8231" style={{ paddingVertical: 32 }} />
-              ) : error ? (
-                <Text style={{ textAlign: "center", color: "#fca5a5", paddingVertical: 24 }}>
-                  {error instanceof Error ? error.message : "Could not load journal."}
-                </Text>
-              ) : entries.length === 0 ? (
-                <View
+              {/* Typewriter signature footer */}
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  marginTop: 12,
+                }}
+              >
+                <Text
                   style={{
-                    borderRadius: 20,
-                    borderWidth: 1.3,
-                    borderStyle: "dashed",
-                    borderColor: "#2e2c2a",
-                    backgroundColor: "#0e0e10",
-                    padding: 36,
-                    alignItems: "center",
-                    gap: 6,
+                    fontSize: 10,
+                    color: "#6c6359",
+                    fontFamily: Platform.OS === "web" ? "ui-monospace, monospace" : "monospace",
                   }}
                 >
-                  <Text style={{ fontSize: 14.5, fontWeight: "800", color: "#f5f0e6" }}>
-                    No entries yet
-                  </Text>
-                  <Text style={{ fontSize: 12.5, color: "#9e9890" }}>
-                    Use the composer above to mix text, media, and voice notes.
-                  </Text>
-                </View>
-              ) : (
-                <View style={{ gap: 12, marginTop: 4 }}>
-                  {entries.map((entry) => {
-                    const moodMeta = MOODS.find((m) => m.id === entry.mood);
-                    return (
-                      <View
-                        key={entry.id}
-                        style={{
-                          borderRadius: 20,
-                          borderWidth: 1.2,
-                          borderColor: "#2e2c2a",
-                          backgroundColor: "#131315",
-                          padding: 16,
-                          gap: 10,
-                        }}
-                      >
-                        <View
-                          style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                          }}
-                        >
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                            <Text style={{ fontSize: 12, fontWeight: "800", color: "#fa8231" }}>
-                              {entry.entry_date}
-                            </Text>
-                            {moodMeta ? (
-                              <View
-                                style={{
-                                  borderRadius: 999,
-                                  backgroundColor: `${moodMeta.color}22`,
-                                  paddingHorizontal: 8,
-                                  paddingVertical: 2,
-                                }}
-                              >
-                                <Text
-                                  style={{
-                                    fontSize: 10.5,
-                                    fontWeight: "800",
-                                    color: moodMeta.color,
-                                  }}
-                                >
-                                  {moodMeta.label}
-                                </Text>
-                              </View>
-                            ) : null}
-                          </View>
+                  postrama · journal
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 10,
+                    color: "#6c6359",
+                    fontFamily: Platform.OS === "web" ? "ui-monospace, monospace" : "monospace",
+                  }}
+                >
+                  {activeDateIso}
+                </Text>
+              </View>
+            </View>
 
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                            <Text style={{ fontSize: 11, color: "#78736c" }}>
-                              {entry.word_count} words
-                            </Text>
-                            <Pressable onPress={() => void handleDelete(entry)} hitSlop={8}>
-                              <Trash2 size={14} color="#78736c" />
-                            </Pressable>
-                          </View>
-                        </View>
+            {saving ? (
+              <View
+                style={{
+                  position: "absolute",
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  backgroundColor: "rgba(0,0,0,0.7)",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <DoodleLoader size={42} label="Saving page…" />
+              </View>
+            ) : null}
+          </View>
+        )}
 
-                        <Text style={{ fontSize: 16, fontWeight: "900", color: "#ffffff" }}>
-                          {entry.title}
-                        </Text>
-
-                        {/* Render blocks in exact user-arranged order */}
-                        <View style={{ gap: 10 }}>
-                          {entry.blocks.map((blk) => {
-                            if (blk.type === "text") {
-                              return (
-                                <Text
-                                  key={blk.id}
-                                  style={{ fontSize: 14.5, color: "#d6d0c6", lineHeight: 22 }}
-                                >
-                                  {blk.text}
-                                </Text>
-                              );
-                            }
-                            if (blk.type === "audio" && blk.url) {
-                              return (
-                                <View
-                                  key={blk.id}
-                                  style={{
-                                    borderRadius: 12,
-                                    borderWidth: 1,
-                                    borderColor: "#262523",
-                                    backgroundColor: "#0a0a0b",
-                                    padding: 8,
-                                    gap: 4,
-                                  }}
-                                >
-                                  <Text style={{ fontSize: 10.5, fontWeight: "700", color: "#c8a34b" }}>
-                                    🎙 Voice note{blk.durationSec ? ` · ${formatSec(blk.durationSec)}` : ""}
-                                  </Text>
-                                  {Platform.OS === "web"
-                                    ? React.createElement("audio", {
-                                        src: blk.url,
-                                        controls: true,
-                                        preload: "auto",
-                                        style: { width: "100%", height: 40, display: "block" },
-                                      })
-                                    : null}
-                                </View>
-                              );
-                            }
-                            if (blk.type === "media" && blk.url) {
-                              return (
-                                <View
-                                  key={blk.id}
-                                  style={{
-                                    borderRadius: 14,
-                                    overflow: "hidden",
-                                    borderWidth: 1,
-                                    borderColor: "#262523",
-                                    backgroundColor: "#000000",
-                                  }}
-                                >
-                                  {blk.mediaKind === "video" && Platform.OS === "web" ? (
-                                    React.createElement("video", {
-                                      src: blk.url,
-                                      controls: true,
-                                      playsInline: true,
-                                      preload: "metadata",
-                                      style: {
-                                        width: "100%",
-                                        maxHeight: 340,
-                                        objectFit: "contain",
-                                        display: "block",
-                                        backgroundColor: "#000000",
-                                      },
-                                    })
-                                  ) : (
-                                    <Image
-                                      source={{ uri: blk.url }}
-                                      style={{ width: "100%", height: 240 }}
-                                      resizeMode="cover"
-                                    />
-                                  )}
-                                </View>
-                              );
-                            }
-                            return null;
-                          })}
-                        </View>
-                      </View>
-                    );
-                  })}
-                </View>
-              )}
-            </>
-          )}
-        </View>
+        {isLoading && isAuthenticated ? (
+          <ActivityIndicator color="#fa8231" style={{ marginTop: 16 }} />
+        ) : null}
+        {error && isAuthenticated ? (
+          <Text style={{ color: "#fca5a5", marginTop: 12, fontSize: 12 }}>
+            {error instanceof Error ? error.message : "Could not load journal."}
+          </Text>
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   );
