@@ -612,17 +612,17 @@ export default function VideoReelsScreen() {
             width: compact ? 42 : 46,
             height: compact ? 42 : 46,
             borderRadius: 23,
-            backgroundColor: activeLike.liked ? "rgba(239,68,68,0.2)" : "rgba(255,255,255,0.12)",
+            backgroundColor: activeLike.liked ? "rgba(168,85,247,0.22)" : "rgba(255,255,255,0.12)",
             borderWidth: 1,
-            borderColor: activeLike.liked ? "#ef4444" : "rgba(255,255,255,0.18)",
+            borderColor: activeLike.liked ? "#a855f7" : "rgba(255,255,255,0.18)",
             alignItems: "center",
             justifyContent: "center",
           }}
         >
           <Heart
             size={20}
-            color={activeLike.liked ? "#ef4444" : "#ffffff"}
-            fill={activeLike.liked ? "#ef4444" : "none"}
+            color={activeLike.liked ? "#a855f7" : "#ffffff"}
+            fill={activeLike.liked ? "#a855f7" : "none"}
           />
         </View>
         <Text style={{ fontSize: 11, fontWeight: "800", color: "#f5f0e6" }}>

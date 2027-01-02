@@ -299,10 +299,10 @@ export function MediaCommentsSheet({
             >
               <Heart
                 size={13}
-                color={c.liked_by_me ? "#ef4444" : "#9e9890"}
-                fill={c.liked_by_me ? "#ef4444" : "none"}
+                color={c.liked_by_me ? "#a855f7" : "#9e9890"}
+                fill={c.liked_by_me ? "#a855f7" : "none"}
               />
-              <Text style={{ fontSize: 11, fontWeight: "700", color: c.liked_by_me ? "#ef4444" : "#9e9890" }}>
+              <Text style={{ fontSize: 11, fontWeight: "700", color: c.liked_by_me ? "#a855f7" : "#9e9890" }}>
                 {c.like_count > 0 ? c.like_count : "Like"}
               </Text>
             </Pressable>

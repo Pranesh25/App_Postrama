@@ -545,8 +545,8 @@ export function PostCard({
             >
               <Heart
                 size={18}
-                color={isLiked ? "#fa8231" : "#64748b"}
-                fill={isLiked ? "#fa8231" : "none"}
+                color={isLiked ? "#a855f7" : "#64748b"}
+                fill={isLiked ? "#a855f7" : "none"}
               />
               <Text
                 className={cn(

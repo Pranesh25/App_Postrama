@@ -13,6 +13,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Heart,
   Pencil,
   Reply,
   Send,
@@ -67,6 +68,69 @@ export function CommentsSection({ postId, currentUserId }: CommentsSectionProps)
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
+
+  // Purple comment likes backed by public.comment_likes
+  const [likeOverrides, setLikeOverrides] = useState<
+    Record<string, { liked: boolean; count: number }>
+  >({});
+
+  const { data: commentLikesMap = {} } = useQuery({
+    queryKey: ["comment-likes-map", postId, currentUserId],
+    queryFn: async (): Promise<Record<string, { liked: boolean; count: number }>> => {
+      if (!supabase) return {};
+      const { data: postComments } = await supabase
+        .from("comments")
+        .select("id")
+        .eq("post_id", postId);
+      const ids = (postComments ?? []).map((c) => c.id);
+      if (ids.length === 0) return {};
+
+      const { data } = await (supabase as any)
+        .from("comment_likes")
+        .select("comment_id, user_id")
+        .in("comment_id", ids);
+
+      const map: Record<string, { liked: boolean; count: number }> = {};
+      for (const row of (data ?? []) as Array<{ comment_id: string; user_id: string }>) {
+        const entry = map[row.comment_id] ?? { liked: false, count: 0 };
+        entry.count += 1;
+        if (currentUserId && row.user_id === currentUserId) {
+          entry.liked = true;
+        }
+        map[row.comment_id] = entry;
+      }
+      return map;
+    },
+    enabled: Boolean(postId),
+  });
+
+  const getCommentLike = (commentId: string) =>
+    likeOverrides[commentId] ?? commentLikesMap[commentId] ?? { liked: false, count: 0 };
+
+  const handleToggleCommentLike = async (commentId: string) => {
+    if (!supabase || !currentUserId) return;
+    const prev = getCommentLike(commentId);
+    const next = {
+      liked: !prev.liked,
+      count: Math.max(0, prev.count + (prev.liked ? -1 : 1)),
+    };
+    setLikeOverrides((m) => ({ ...m, [commentId]: next }));
+    try {
+      if (next.liked) {
+        await (supabase as any)
+          .from("comment_likes")
+          .insert({ comment_id: commentId, user_id: currentUserId });
+      } else {
+        await (supabase as any)
+          .from("comment_likes")
+          .delete()
+          .eq("comment_id", commentId)
+          .eq("user_id", currentUserId);
+      }
+    } catch {
+      setLikeOverrides((m) => ({ ...m, [commentId]: prev }));
+    }
+  };
 
   // Live @mention query derived from trailing "@token"
   const mentionQuery = useMemo(() => {
@@ -295,6 +359,28 @@ export function CommentsSection({ postId, currentUserId }: CommentsSectionProps)
             )}
 
             <View className="mt-2 flex-row items-center gap-4">
+              {(() => {
+                const cl = getCommentLike(item.id);
+                return (
+                  <Pressable
+                    onPress={() => void handleToggleCommentLike(item.id)}
+                    className="flex-row items-center gap-1 active:opacity-70"
+                  >
+                    <Heart
+                      size={13.5}
+                      color={cl.liked ? "#a855f7" : "#64748b"}
+                      fill={cl.liked ? "#a855f7" : "none"}
+                    />
+                    <Text
+                      className="text-xs font-semibold"
+                      style={{ color: cl.liked ? "#a855f7" : "#9e9890" }}
+                    >
+                      {cl.count > 0 ? cl.count : "Like"}
+                    </Text>
+                  </Pressable>
+                );
+              })()}
+
               {!isReply && (
                 <Pressable
                   onPress={() => {
