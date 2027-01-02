@@ -1,11 +1,10 @@
 import React from "react";
 import { Tabs } from "expo-router";
-import { AnimatedTabBar } from "@/components/AnimatedTabBar";
 
 export default function TabsLayout() {
   return (
     <Tabs
-      tabBar={(props) => <AnimatedTabBar {...props} />}
+      tabBar={() => null}
       screenOptions={{
         headerShown: false,
         animation: "none",

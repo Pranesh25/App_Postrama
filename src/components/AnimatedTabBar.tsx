@@ -88,55 +88,91 @@ function buildNotchedBarPath(width: number, centerX: number): string {
   ].join(" ");
 }
 
+const HIDDEN_EXACT = new Set([
+  "/auth",
+  "/reset-password",
+  "/landing",
+  "/down",
+  "/admin",
+  "/compose",
+  "/blog/write",
+  "/terms",
+  "/privacy",
+  "/guidelines",
+  "/about",
+  "/contact",
+]);
+
+function shouldHideNavBar(pathname: string): boolean {
+  const clean = pathname !== "/" ? pathname.replace(/\/+$/, "") : "/";
+  if (HIDDEN_EXACT.has(clean)) return true;
+  if (clean.startsWith("/auth/")) return true;
+  if (clean.startsWith("/admin/")) return true;
+  if (clean === "/video" || clean.startsWith("/video/")) return true;
+  if (clean.startsWith("/live/") && clean !== "/live") return true;
+  if (clean.startsWith("/messages/") && clean !== "/messages") return true;
+  return false;
+}
+
+function isRouteActive(pathname: string, item: RailItem): boolean {
+  const clean = pathname !== "/" ? pathname.replace(/\/+$/, "") : "/";
+  if (item.id === "search") return clean === "/search";
+  if (item.id === "communities") return clean === "/communities" || clean.startsWith("/community/");
+  if (item.id === "messages") return clean === "/messages";
+  if (item.id === "profile") return clean === "/profile" || clean.startsWith("/profile/");
+  if (item.id === "settings") return clean === "/settings";
+  if (item.id === "blog") return clean === "/blog" || clean.startsWith("/blog/");
+  if (item.id === "live") return clean === "/live";
+  if (item.id === "journal") return clean === "/journal" || clean.startsWith("/journal/");
+  if (item.id === "trending") return clean === "/trending";
+  if (item.id === "compete") return clean === "/compete" || clean.startsWith("/compete/");
+  if (item.id === "leaders") return clean === "/leaderboards";
+  if (item.id === "badges") return clean === "/achievements";
+  if (item.id === "itch") return clean === "/itch" || clean.startsWith("/itch/");
+  return clean === item.route || clean.startsWith(`${item.route}/`);
+}
+
+function safeNavigate(route: string) {
+  try {
+    router.navigate(route as never);
+  } catch {
+    try {
+      router.push(route as never);
+    } catch {
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        window.location.href = route;
+      }
+    }
+  }
+}
+
 /**
- * Curvy-Notch Pinned Home + 5-Slot Swipeable Doodle Bottom Nav Bar:
+ * Curvy-Notch Pinned Home + 5-Slot Swipeable Doodle Bottom Nav Bar (GLOBAL):
+ * - Mounted once in RootLayout so it stays visible on Feed, Blog, Live, Journal,
+ *   Trending, Compete, Communities, Profile, Settings, etc.
  * - Signature curved dip cradles the floating pure-black Home circle
  * - Only 5 icons visible at a time (fixed Home + 4 scrollable slots)
  * - Swipe horizontally to reveal the rest; icons slide cleanly BEHIND Home
  * - Inactive item: full label | Active item: bold orange capital initial
  */
-export function AnimatedTabBar({
-  state,
-  emitter,
-  navigateToTab,
-  insets: tabInsets,
-}: {
-  state: { index: number; routes: { key: string; name: string }[] };
-  emitter?: {
-    emit: (options: {
-      type: "tabPress";
-      target: string;
-      canPreventDefault: true;
-    }) => { defaultPrevented: boolean };
-  };
-  navigateToTab: (routeKey: string) => void;
-  insets?: { bottom: number };
-}) {
+export function AnimatedTabBar() {
   const safeInsets = useSafeAreaInsets();
-  const bottomInset = tabInsets?.bottom ?? safeInsets.bottom;
+  const bottomInset = safeInsets.bottom;
   const pathname = usePathname() || "/";
 
   const [barWidth, setBarWidth] = useState(
     Math.min(Math.max(Dimensions.get("window").width - SIDE_MARGIN * 2, 280), 680)
   );
 
-  const activeRouteName = state.routes[state.index]?.name;
-  const isHomeActive =
-    (activeRouteName === "index" || pathname === "/" || pathname === "/feed") &&
-    !pathname.startsWith("/blog") &&
-    !pathname.startsWith("/journal") &&
-    !pathname.startsWith("/live") &&
-    !pathname.startsWith("/video") &&
-    !pathname.startsWith("/trending") &&
-    !pathname.startsWith("/compete") &&
-    !pathname.startsWith("/leaderboards") &&
-    !pathname.startsWith("/achievements") &&
-    !pathname.startsWith("/itch");
+  const hidden = shouldHideNavBar(pathname);
+  const cleanPath = pathname !== "/" ? pathname.replace(/\/+$/, "") : "/";
+  const isHomeActive = cleanPath === "/" || cleanPath === "/feed";
 
   const popScale = useRef(new Animated.Value(1)).current;
   const spinAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    if (hidden) return;
     const loop = Animated.loop(
       Animated.timing(spinAnim, {
         toValue: 1,
@@ -146,9 +182,10 @@ export function AnimatedTabBar({
     );
     loop.start();
     return () => loop.stop();
-  }, [spinAnim]);
+  }, [spinAnim, hidden]);
 
   useEffect(() => {
+    if (hidden) return;
     if (isHomeActive) {
       popScale.setValue(0.88);
       Animated.spring(popScale, {
@@ -158,7 +195,7 @@ export function AnimatedTabBar({
         useNativeDriver: USE_NATIVE_DRIVER,
       }).start();
     }
-  }, [isHomeActive, popScale]);
+  }, [isHomeActive, popScale, hidden]);
 
   const ringRotate = spinAnim.interpolate({
     inputRange: [0, 1],
@@ -181,40 +218,19 @@ export function AnimatedTabBar({
     [leftMaskWidth, homeCenterX]
   );
 
+  if (hidden) return null;
+
   const handleHomePress = () => {
     triggerHaptic("light");
-    const homeRoute = state.routes.find((r) => r.name === "index");
-    if (homeRoute) {
-      const event = emitter?.emit({
-        type: "tabPress",
-        target: homeRoute.key,
-        canPreventDefault: true,
-      });
-      if (!event?.defaultPrevented) {
-        navigateToTab(homeRoute.key);
-        return;
-      }
-    }
-    router.push("/");
+    if (cleanPath === "/" || cleanPath === "/feed") return;
+    safeNavigate("/");
   };
 
   const handleItemPress = (item: RailItem) => {
     triggerHaptic("light");
-    if (item.tabName) {
-      const target = state.routes.find((r) => r.name === item.tabName);
-      if (target) {
-        const event = emitter?.emit({
-          type: "tabPress",
-          target: target.key,
-          canPreventDefault: true,
-        });
-        if (!event?.defaultPrevented) {
-          navigateToTab(target.key);
-          return;
-        }
-      }
-    }
-    router.push(item.route as never);
+    const targetRoute = item.tabName ? `/${item.tabName === "index" ? "" : item.tabName}` : item.route;
+    if (cleanPath === targetRoute) return;
+    safeNavigate(targetRoute);
   };
 
   return (
@@ -256,9 +272,7 @@ export function AnimatedTabBar({
             style={styles.scrollRail}
           >
             {SCROLL_ITEMS.map((item) => {
-              const isActive = item.tabName
-                ? activeRouteName === item.tabName
-                : pathname.startsWith(item.route);
+              const isActive = isRouteActive(pathname, item);
               const Icon = item.Icon;
 
               return (
