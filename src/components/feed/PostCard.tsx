@@ -18,6 +18,7 @@ import { EarlyAdopterBadge, TrendingBadge, VerifiedTick } from "@/components/ui/
 import { Button } from "@/components/ui/Button";
 import { RichText } from "@/components/shared/RichText";
 import { Poll } from "@/components/feed/Poll";
+import { ShareVideoModal } from "@/components/video/ShareVideoModal";
 import {
   deletePost,
   isCommunityBanned,
@@ -63,6 +64,7 @@ export function PostCard({
   const [showActions, setShowActions] = useState(false);
   const [liking, setLiking] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [mediaAspect, setMediaAspect] = useState<number | null>(null);
   const [optimisticLiked, setOptimisticLiked] = useState<boolean | null>(null);
   const [optimisticLikesCount, setOptimisticLikesCount] = useState<number | null>(null);
@@ -139,7 +141,7 @@ export function PostCard({
     }
   };
 
-  const handleShare = async () => {
+  const handleShare = () => {
     if (isBannedComm) {
       Alert.alert(
         "Sharing disabled",
@@ -147,15 +149,7 @@ export function PostCard({
       );
       return;
     }
-    const url = `${getAppUrl()}/post/${post.slug || post.id}`;
-    try {
-      await Share.share({
-        message: `${post.public_profiles?.display_name || "Someone"} on Postrama\n${url}`,
-        url,
-      });
-    } catch {
-      // User dismissed share sheet.
-    }
+    setShareOpen(true);
   };
 
   const executeDelete = async () => {
@@ -592,6 +586,13 @@ export function PostCard({
           </View>
         </View>
       </View>
+      <ShareVideoModal
+        visible={shareOpen}
+        onClose={() => setShareOpen(false)}
+        heading="Share post"
+        title={post.title || post.content.slice(0, 80)}
+        url={`${getAppUrl()}/post/${post.slug || post.id}`}
+      />
     </View>
   );
 }
