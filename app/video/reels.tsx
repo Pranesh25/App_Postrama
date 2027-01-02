@@ -517,31 +517,6 @@ export default function VideoReelsScreen() {
     }
   };
 
-  const handlePostComment = async () => {
-    const trimmed = commentText.trim();
-    if (!trimmed || !activeReel || !supabase || postingComment) return;
-    if (!isAuthenticated || !currentUserId) {
-      router.push({ pathname: "/auth", params: { next: "/video/reels" } });
-      return;
-    }
-    setPostingComment(true);
-    try {
-      const { error } = await supabase.from("comments").insert({
-        post_id: activeReel.id,
-        user_id: currentUserId,
-        content: trimmed,
-      });
-      if (!error) {
-        setCommentText("");
-        triggerHaptic("success");
-        await queryClient.invalidateQueries({ queryKey: ["reel-comments", activeReel.id] });
-        await queryClient.invalidateQueries({ queryKey: ["video-reels-posts"] });
-      }
-    } finally {
-      setPostingComment(false);
-    }
-  };
-
   const reelCaption = useMemo(() => {
     if (!activeReel) return "";
     return activeReel.title || activeReel.content.replace(/#shorts?\b|#reels?\b/gi, "").trim() || "Untitled clip";
