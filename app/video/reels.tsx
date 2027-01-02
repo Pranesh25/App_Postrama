@@ -456,8 +456,11 @@ export default function VideoReelsScreen() {
     return activeReel.title || activeReel.content.replace(/#shorts?\b|#reels?\b/gi, "").trim() || "Untitled clip";
   }, [activeReel]);
 
-  const frameHeight = Math.max(460, Math.min(isDesktop ? height - 110 : height - 96, 820));
-  const frameWidth = isDesktop ? Math.min(Math.round(frameHeight * (9 / 16)), width - 360) : width;
+  const availHeight = Math.max(420, height - 108);
+  const frameHeight = Math.min(availHeight, 820);
+  const frameWidth = isDesktop
+    ? Math.min(Math.round(frameHeight * (9 / 16)), width - 360)
+    : Math.min(width, Math.round(availHeight * (9 / 16)));
 
   if (isLoading) {
     return (
@@ -733,14 +736,16 @@ export default function VideoReelsScreen() {
         <Pressable
           onPress={handleTogglePlay}
           style={{
-            width: frameWidth,
+            width: isDesktop ? frameWidth : "100%",
             height: isDesktop ? frameHeight : "100%",
-            borderRadius: isDesktop ? 22 : 0,
+            maxWidth: isDesktop ? undefined : frameWidth,
+            borderRadius: isDesktop ? 22 : Platform.OS === "web" && width > 500 ? 18 : 0,
             overflow: "hidden",
-            backgroundColor: "#0a0a0c",
+            backgroundColor: "#000000",
             borderWidth: isDesktop ? 1.3 : 0,
             borderColor: "#262523",
             position: "relative",
+            alignSelf: "center",
           }}
         >
           {mediaUrl && Platform.OS === "web" ? (
@@ -792,8 +797,9 @@ export default function VideoReelsScreen() {
               style: {
                 width: "100%",
                 height: "100%",
-                objectFit: "cover",
+                objectFit: isDesktop ? "cover" : "contain",
                 display: "block",
+                backgroundColor: "#000000",
               },
             })
           ) : null}
@@ -854,18 +860,23 @@ export default function VideoReelsScreen() {
             </Pressable>
           ) : null}
 
-          {/* PHONE OVERLAYS — Action rail + creator caption */}
+          {/* PHONE / NARROW OVERLAYS — Action rail + creator caption */}
           {!isDesktop ? (
             <>
-              <View style={{ position: "absolute", right: 12, bottom: 88 }}>
+              <View style={{ position: "absolute", right: 12, bottom: 96, zIndex: 4 }}>
                 {renderActionRail(true)}
               </View>
               <View
                 style={{
                   position: "absolute",
-                  left: 14,
-                  right: 76,
-                  bottom: 24,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  paddingLeft: 14,
+                  paddingRight: 78,
+                  paddingBottom: 22,
+                  paddingTop: 28,
+                  backgroundColor: "rgba(0,0,0,0.48)",
                   gap: 6,
                 }}
               >
