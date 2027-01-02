@@ -54,12 +54,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, _session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT") {
+        if (!mounted) return;
+        setUser(null);
+        setIsLoading(false);
+        queryClient.invalidateQueries({ queryKey: ["current-user"] });
+        return;
+      }
+
+      // Only reload when Supabase actually holds a session — never wipe user to null
+      // on a transient network hiccup or race during navigation.
+      if (!session?.user) return;
+
       loadActiveSession().then((active) => {
         if (!mounted) return;
-        setUser(active.user);
-        setSource(active.source);
-        queryClient.invalidateQueries({ queryKey: ["current-user"] });
+        if (active.user) {
+          setUser(active.user);
+          setSource(active.source);
+          queryClient.invalidateQueries({ queryKey: ["current-user"] });
+        }
       });
     });
 

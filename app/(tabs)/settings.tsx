@@ -72,7 +72,7 @@ function getNextHandleChangeDate(changedAt: string | null | undefined): Date | n
  */
 export default function SettingsScreen() {
   const queryClient = useQueryClient();
-  const { user, isAuthenticated, signOut, refreshUser } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading, signOut, refreshUser } = useAuth();
   const [tab, setTab] = useState<SettingsTab>("profile");
   const [saving, setSaving] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
@@ -121,9 +121,10 @@ export default function SettingsScreen() {
 
   useEffect(() => {
     if (!supabase || !isAuthenticated) return;
-    void supabase.auth.getUser().then(({ data }) => {
-      const authUser = data.user;
-      if (!authUser) return;
+    let active = true;
+    void supabase.auth.getSession().then(({ data }) => {
+      const authUser = data.session?.user;
+      if (!active || !authUser) return;
       const provider =
         (authUser.app_metadata?.provider as string | undefined) ||
         authUser.identities?.[0]?.provider ||
@@ -133,6 +134,9 @@ export default function SettingsScreen() {
         provider,
       });
     });
+    return () => {
+      active = false;
+    };
   }, [isAuthenticated]);
 
   const { data: prefs } = useQuery({
@@ -684,7 +688,11 @@ export default function SettingsScreen() {
                 }}
               >
                 {tab === "profile" ? (
-                  !isAuthenticated ? (
+                  authLoading ? (
+                    <View style={{ alignItems: "center", paddingVertical: 32 }}>
+                      <DoodleLoader size={28} />
+                    </View>
+                  ) : !isAuthenticated ? (
                     <View style={{ alignItems: "center", gap: 12, paddingVertical: 28 }}>
                       <Text style={{ fontSize: 13.5, color: "#9e9890", textAlign: "center" }}>
                         Sign in to edit your display name, @handle, bio, and links.
