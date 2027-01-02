@@ -20,8 +20,10 @@ import {
   ArrowLeft,
   ArrowUp,
   Bold,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Flame,
   ImagePlus,
   Italic,
@@ -193,7 +195,7 @@ export default function JournalScreen() {
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1);
   });
-  const [calMode, setCalMode] = useState<"day" | "month" | "year">("month");
+  const [calExpanded, setCalExpanded] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [entrySearch, setEntrySearch] = useState("");
   const [entryFilter, setEntryFilter] = useState<"all" | "private">("all");
@@ -806,6 +808,21 @@ export default function JournalScreen() {
     return s;
   }, [entries]);
 
+  const weekDays = useMemo(() => {
+    const now = new Date();
+    const out: Array<{ label: string; day: number; iso: string }> = [];
+    const labels = ["S", "M", "T", "W", "T", "F", "S"];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      out.push({
+        label: labels[d.getDay()],
+        day: d.getDate(),
+        iso: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`,
+      });
+    }
+    return out;
+  }, []);
+
   const calendarCells = useMemo(() => {
     const year = calMonth.getFullYear();
     const month = calMonth.getMonth();
@@ -1213,173 +1230,234 @@ export default function JournalScreen() {
                   </View>
                 ) : null}
 
-                {/* ACTIVITY CALENDAR CARD */}
+                {/* COMPACT ULTRA-SLIM INK RIBBON CALENDAR (Concept C — 7 days default, dropdown for full month) */}
                 <View
                   style={{
-                    borderRadius: 16,
+                    borderRadius: 14,
                     borderWidth: 1,
-                    borderColor: "#23211e",
-                    backgroundColor: "#0a0a0b",
-                    padding: 16,
-                    gap: 12,
+                    borderColor: "#262421",
+                    backgroundColor: "#0a0a0c",
+                    paddingHorizontal: 12,
+                    paddingVertical: 9,
+                    gap: 7,
                   }}
                 >
-                  <Text style={{ fontSize: 15, fontWeight: "800", color: "#f5f0e6" }}>
-                    Activity
-                  </Text>
-
-                  {/* Day | Month | Year segmented switch */}
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      backgroundColor: "#141315",
-                      borderRadius: 9,
-                      padding: 3,
-                    }}
-                  >
-                    {(["day", "month", "year"] as const).map((mode) => {
-                      const active = calMode === mode;
-                      return (
-                        <Pressable
-                          key={mode}
-                          onPress={() => setCalMode(mode)}
-                          style={{
-                            flex: 1,
-                            borderRadius: 7,
-                            paddingVertical: 6,
-                            alignItems: "center",
-                            backgroundColor: active ? "#050506" : "transparent",
-                          }}
-                        >
-                          <Text
-                            style={{
-                              fontSize: 11.5,
-                              fontWeight: active ? "800" : "600",
-                              color: active ? "#f5f0e6" : "#8e8880",
-                              textTransform: "capitalize",
-                            }}
-                          >
-                            {mode}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-
-                  {/* Month header < Jan 2027 > */}
-                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 4 }}>
-                    <Pressable
-                      onPress={() =>
-                        setCalMonth((d) => new Date(d.getFullYear(), d.getMonth() - 1, 1))
-                      }
-                      hitSlop={8}
-                    >
-                      <ChevronLeft size={16} color="#cfc8be" />
-                    </Pressable>
-                    <Text style={{ fontSize: 13.5, fontWeight: "800", color: "#f5f0e6" }}>
-                      {monthLabel}
-                    </Text>
-                    <Pressable
-                      onPress={() =>
-                        setCalMonth((d) => new Date(d.getFullYear(), d.getMonth() + 1, 1))
-                      }
-                      hitSlop={8}
-                    >
-                      <ChevronRight size={16} color="#cfc8be" />
-                    </Pressable>
-                  </View>
-
-                  {/* Weekday Labels */}
-                  <View style={{ flexDirection: "row" }}>
-                    {["S", "M", "T", "W", "T", "F", "S"].map((lbl, idx) => (
-                      <Text
-                        key={idx}
-                        style={{
-                          width: "14.285%",
-                          textAlign: "center",
-                          fontSize: 10.5,
-                          fontWeight: "700",
-                          color: "#7a746c",
-                          paddingBottom: 4,
-                        }}
+                  {/* Top row: ‹ Jan 2027 › + ▾ Full toggle */}
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <Pressable
+                        onPress={() =>
+                          setCalMonth((d) => new Date(d.getFullYear(), d.getMonth() - 1, 1))
+                        }
+                        hitSlop={8}
                       >
-                        {lbl}
+                        <ChevronLeft size={14} color="#bdb6ab" />
+                      </Pressable>
+                      <Text style={{ fontSize: 12, fontWeight: "800", color: "#e6dfd4" }}>
+                        {monthLabel}
                       </Text>
-                    ))}
+                      <Pressable
+                        onPress={() =>
+                          setCalMonth((d) => new Date(d.getFullYear(), d.getMonth() + 1, 1))
+                        }
+                        hitSlop={8}
+                      >
+                        <ChevronRight size={14} color="#bdb6ab" />
+                      </Pressable>
+                    </View>
+
+                    <Pressable
+                      onPress={() => setCalExpanded((v) => !v)}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 3,
+                        borderRadius: 999,
+                        borderWidth: 1,
+                        borderStyle: "dashed",
+                        borderColor: "rgba(250,130,49,0.65)",
+                        backgroundColor: "rgba(250,130,49,0.1)",
+                        paddingHorizontal: 9,
+                        paddingVertical: 3,
+                      }}
+                    >
+                      {calExpanded ? (
+                        <ChevronUp size={12} color="#fa8231" />
+                      ) : (
+                        <ChevronDown size={12} color="#fa8231" />
+                      )}
+                      <Text style={{ fontSize: 10.5, fontWeight: "800", color: "#fa8231" }}>
+                        {calExpanded ? "Hide" : "Full"}
+                      </Text>
+                    </Pressable>
                   </View>
 
-                  {/* Days Grid */}
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 5 }}>
-                    {calendarCells.map((cell, i) => {
-                      if (!cell.day || !cell.iso) {
-                        return <View key={`e-${i}`} style={{ width: "14.285%", height: 34 }} />;
-                      }
-                      const isToday = cell.iso === todayStr;
-                      const isSelected = selectedDate === cell.iso;
-                      const hasEntry = entryDatesSet.has(cell.iso);
-                      return (
-                        <View
-                          key={cell.iso}
-                          style={{
-                            width: "14.285%",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            paddingHorizontal: 2,
-                          }}
-                        >
+                  {/* 7-Day Week Ribbon (default collapsed view) */}
+                  {!calExpanded ? (
+                    <View style={{ flexDirection: "row" }}>
+                      {weekDays.map((wd) => {
+                        const isToday = wd.iso === todayStr;
+                        const isSelected = selectedDate === wd.iso;
+                        const hasEntry = entryDatesSet.has(wd.iso);
+                        return (
                           <Pressable
+                            key={wd.iso}
                             onPress={() =>
-                              setSelectedDate((prev) => (prev === cell.iso ? null : cell.iso))
+                              setSelectedDate((prev) => (prev === wd.iso ? null : wd.iso))
                             }
                             style={{
-                              width: "100%",
-                              height: 32,
-                              borderRadius: 7,
+                              flex: 1,
                               alignItems: "center",
-                              justifyContent: "center",
-                              backgroundColor: isSelected
-                                ? "#fa8231"
-                                : hasEntry
-                                  ? "rgba(250,130,49,0.18)"
-                                  : "#151416",
-                              borderWidth: isToday ? 1.6 : 0,
-                              borderColor: isToday ? "#f5f0e6" : "transparent",
+                              gap: 3,
+                              paddingVertical: 2,
                             }}
                           >
                             <Text
                               style={{
-                                fontSize: 11.5,
-                                fontWeight: isToday || hasEntry || isSelected ? "800" : "500",
-                                color: isSelected
-                                  ? "#000000"
-                                  : isToday || hasEntry
-                                    ? "#f5f0e6"
-                                    : "#9e9890",
+                                fontSize: 9.5,
+                                fontWeight: "700",
+                                color: isToday || isSelected ? "#fa8231" : "#6f6a63",
                               }}
                             >
-                              {cell.day}
+                              {wd.label}
                             </Text>
-                            {hasEntry && !isSelected ? (
+                            <View
+                              style={{
+                                minWidth: 26,
+                                paddingHorizontal: 5,
+                                height: 22,
+                                borderRadius: 999,
+                                alignItems: "center",
+                                justifyContent: "center",
+                                backgroundColor:
+                                  isToday || isSelected
+                                    ? "#fa8231"
+                                    : hasEntry
+                                      ? "rgba(250,130,49,0.16)"
+                                      : "transparent",
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight: isToday || isSelected || hasEntry ? "900" : "600",
+                                  color:
+                                    isToday || isSelected
+                                      ? "#000000"
+                                      : hasEntry
+                                        ? "#f5f0e6"
+                                        : "#bdb6ab",
+                                }}
+                              >
+                                {wd.day}
+                              </Text>
+                            </View>
+                            {hasEntry && !isToday && !isSelected ? (
                               <View
                                 style={{
                                   width: 4,
                                   height: 4,
                                   borderRadius: 2,
                                   backgroundColor: "#fa8231",
-                                  marginTop: 1,
                                 }}
                               />
-                            ) : null}
+                            ) : (
+                              <View style={{ height: 4 }} />
+                            )}
                           </Pressable>
-                        </View>
-                      );
-                    })}
-                  </View>
+                        );
+                      })}
+                    </View>
+                  ) : (
+                    /* Expanded Full Month Grid */
+                    <View
+                      style={{
+                        borderTopWidth: 1,
+                        borderTopColor: "#2c2823",
+                        borderStyle: "dashed",
+                        paddingTop: 8,
+                        gap: 4,
+                      }}
+                    >
+                      <View style={{ flexDirection: "row" }}>
+                        {["S", "M", "T", "W", "T", "F", "S"].map((lbl, idx) => (
+                          <Text
+                            key={idx}
+                            style={{
+                              width: "14.285%",
+                              textAlign: "center",
+                              fontSize: 9.5,
+                              fontWeight: "700",
+                              color: "#7a746c",
+                              paddingBottom: 2,
+                            }}
+                          >
+                            {lbl}
+                          </Text>
+                        ))}
+                      </View>
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 4 }}>
+                        {calendarCells.map((cell, i) => {
+                          if (!cell.day || !cell.iso) {
+                            return <View key={`e-${i}`} style={{ width: "14.285%", height: 28 }} />;
+                          }
+                          const isToday = cell.iso === todayStr;
+                          const isSelected = selectedDate === cell.iso;
+                          const hasEntry = entryDatesSet.has(cell.iso);
+                          return (
+                            <View
+                              key={cell.iso}
+                              style={{
+                                width: "14.285%",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                paddingHorizontal: 2,
+                              }}
+                            >
+                              <Pressable
+                                onPress={() =>
+                                  setSelectedDate((prev) => (prev === cell.iso ? null : cell.iso))
+                                }
+                                style={{
+                                  width: "100%",
+                                  height: 27,
+                                  borderRadius: 6,
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  backgroundColor: isSelected
+                                    ? "#fa8231"
+                                    : hasEntry
+                                      ? "rgba(250,130,49,0.18)"
+                                      : "#141315",
+                                  borderWidth: isToday ? 1.4 : 0,
+                                  borderColor: isToday ? "#f5f0e6" : "transparent",
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    fontSize: 11,
+                                    fontWeight: isToday || hasEntry || isSelected ? "800" : "500",
+                                    color: isSelected
+                                      ? "#000000"
+                                      : isToday || hasEntry
+                                        ? "#f5f0e6"
+                                        : "#9e9890",
+                                  }}
+                                >
+                                  {cell.day}
+                                </Text>
+                              </Pressable>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  )}
 
                   {selectedDate ? (
                     <Pressable onPress={() => setSelectedDate(null)}>
-                      <Text style={{ fontSize: 11, color: "#fa8231", fontWeight: "700", textAlign: "center" }}>
-                        Showing {selectedDate} · Clear filter
+                      <Text style={{ fontSize: 10.5, color: "#fa8231", fontWeight: "700", textAlign: "center" }}>
+                        {selectedDate} · Clear filter
                       </Text>
                     </Pressable>
                   ) : null}
