@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
   FlatList,
   Platform,
   Pressable,
@@ -13,6 +14,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import {
   AlertCircle,
+  ArrowDown,
   Award,
   BarChart3,
   Bell,
@@ -42,6 +44,7 @@ import {
   listPilotPosts,
 } from "@/lib/data/postRepository";
 import { useAuth } from "@/providers/AuthProvider";
+import { triggerHaptic } from "@/lib/utils/haptics";
 import { isPostTrending } from "@/lib/utils/postMetrics";
 import { cn } from "@/lib/utils";
 
@@ -73,6 +76,14 @@ export default function FeedScreen() {
   const currentUserId = user?.id ?? "";
   const [activeTab, setActiveTab] = useState<FeedTab>("all");
   const [refreshing, setRefreshing] = useState(false);
+
+  // Pull-to-refresh gesture state (gives mobile web Chrome/Safari a real animated arrow + spinner)
+  const PULL_THRESHOLD = 68;
+  const scrollOffsetRef = useRef(0);
+  const pullStartYRef = useRef<number | null>(null);
+  const pullThresholdHitRef = useRef(false);
+  const [pullDistance, setPullDistance] = useState(0);
+  const pullAnim = useRef(new Animated.Value(0)).current;
   const [showTopExtras, setShowTopExtras] = useState(true);
 
   useEffect(() => {
@@ -190,13 +201,74 @@ export default function FeedScreen() {
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    await queryClient.invalidateQueries({ queryKey: ["pilot-posts"] });
-    if (currentUserId) {
-      await queryClient.invalidateQueries({
-        queryKey: ["following-ids", currentUserId],
-      });
+    Animated.timing(pullAnim, {
+      toValue: 52,
+      duration: 150,
+      useNativeDriver: Platform.OS !== "web",
+    }).start();
+    try {
+      await queryClient.invalidateQueries({ queryKey: ["pilot-posts"] });
+      if (currentUserId) {
+        await queryClient.invalidateQueries({
+          queryKey: ["following-ids", currentUserId],
+        });
+      }
+    } finally {
+      setRefreshing(false);
+      setPullDistance(0);
+      pullThresholdHitRef.current = false;
+      Animated.spring(pullAnim, {
+        toValue: 0,
+        tension: 90,
+        friction: 11,
+        useNativeDriver: Platform.OS !== "web",
+      }).start();
     }
-    setRefreshing(false);
+  };
+
+  const handlePullStart = (e: any) => {
+    if (refreshing || scrollOffsetRef.current > 2) return;
+    pullStartYRef.current = e?.nativeEvent?.pageY ?? null;
+    pullThresholdHitRef.current = false;
+  };
+
+  const handlePullMove = (e: any) => {
+    if (refreshing || pullStartYRef.current === null || scrollOffsetRef.current > 2) {
+      return;
+    }
+    const currY = e?.nativeEvent?.pageY ?? pullStartYRef.current;
+    const raw = currY - pullStartYRef.current;
+    if (raw <= 0) {
+      setPullDistance(0);
+      pullAnim.setValue(0);
+      return;
+    }
+    const damped = Math.min(96, raw * 0.55);
+    setPullDistance(damped);
+    pullAnim.setValue(damped);
+    if (damped >= PULL_THRESHOLD && !pullThresholdHitRef.current) {
+      pullThresholdHitRef.current = true;
+      triggerHaptic("light");
+    } else if (damped < PULL_THRESHOLD && pullThresholdHitRef.current) {
+      pullThresholdHitRef.current = false;
+    }
+  };
+
+  const handlePullEnd = () => {
+    if (pullStartYRef.current === null) return;
+    pullStartYRef.current = null;
+    if (pullDistance >= PULL_THRESHOLD && !refreshing) {
+      void handleRefresh();
+    } else {
+      setPullDistance(0);
+      pullThresholdHitRef.current = false;
+      Animated.spring(pullAnim, {
+        toValue: 0,
+        tension: 100,
+        friction: 11,
+        useNativeDriver: Platform.OS !== "web",
+      }).start();
+    }
   };
 
   const handleTagOrMention = (label: string) => {
@@ -515,7 +587,7 @@ export default function FeedScreen() {
           </Button>
         </View>
       ) : (
-        <FlatList
+          <FlatList
           data={visiblePosts}
           keyExtractor={(item) => item.id}
           contentContainerStyle={{
@@ -531,14 +603,62 @@ export default function FeedScreen() {
               tintColor="#fa8231"
             />
           }
+          onTouchStart={Platform.OS === "web" ? handlePullStart : undefined}
+          onTouchMove={Platform.OS === "web" ? handlePullMove : undefined}
+          onTouchEnd={Platform.OS === "web" ? handlePullEnd : undefined}
           scrollEventThrottle={16}
           onScroll={(e) => {
             const y = e.nativeEvent.contentOffset.y;
+            scrollOffsetRef.current = y;
             if (y > 48 && showTopExtras) setShowTopExtras(false);
             else if (y <= 12 && !showTopExtras) setShowTopExtras(true);
           }}
           ListHeaderComponent={
             <View>
+              {/* Animated pull-to-refresh indicator (shows arrow rotating 180° -> spinner on release) */}
+              {Platform.OS === "web" && (pullDistance > 4 || refreshing) ? (
+                <Animated.View
+                  style={{
+                    height: pullAnim,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    overflow: "hidden",
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: 18,
+                      backgroundColor: "#141416",
+                      borderWidth: 1.2,
+                      borderColor:
+                        refreshing || pullDistance >= PULL_THRESHOLD
+                          ? "#fa8231"
+                          : "#2e2c2a",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      transform: [
+                        {
+                          rotate:
+                            !refreshing && pullDistance >= PULL_THRESHOLD
+                              ? "180deg"
+                              : "0deg",
+                        },
+                      ],
+                    }}
+                  >
+                    {refreshing ? (
+                      <ActivityIndicator size="small" color="#fa8231" />
+                    ) : (
+                      <ArrowDown
+                        size={17}
+                        color={pullDistance >= PULL_THRESHOLD ? "#fa8231" : "#f5f0e6"}
+                      />
+                    )}
+                  </View>
+                </Animated.View>
+              ) : null}
               {isAuthenticated ? (
                 <View
                   style={{
