@@ -34,6 +34,7 @@ import {
   startConversationWithUser,
 } from "@/lib/data/messagingRepository";
 import { createPost } from "@/lib/data/postRepository";
+import type { PublicProfile } from "@/lib/data/types";
 import { triggerHaptic } from "@/lib/utils/haptics";
 import { useAuth } from "@/providers/AuthProvider";
 
@@ -77,11 +78,20 @@ export function ShareVideoModal({
 
   const shareText = title ? `${title}\n${url}` : url;
 
-  const { data: people = [], isLoading: loadingPeople } = useQuery({
-    queryKey: ["share-dm-users", currentUserId, userSearch],
-    queryFn: () => listMessageableUsers(currentUserId, userSearch),
+  const { data: allPeople = [], isLoading: loadingPeople } = useQuery({
+    queryKey: ["share-dm-users", currentUserId],
+    queryFn: () => listMessageableUsers(currentUserId),
     enabled: Boolean(visible && tab === "dm" && currentUserId),
   });
+
+  const q = userSearch.trim().replace(/^@/, "").toLowerCase();
+  const people = q
+    ? allPeople.filter(
+        (p) =>
+          p.username.toLowerCase().includes(q) ||
+          p.display_name.toLowerCase().includes(q)
+      )
+    : allPeople;
 
   const { data: communities = [], isLoading: loadingComms } = useQuery({
     queryKey: ["share-communities"],
@@ -127,18 +137,18 @@ export function ShareVideoModal({
     }
   };
 
-  const handleSendToDm = async (targetUserId: string) => {
+  const handleSendToDm = async (target: PublicProfile) => {
     if (!requireAuth()) return;
-    setSendingUserId(targetUserId);
+    setSendingUserId(target.id);
     try {
-      const convId = await startConversationWithUser(currentUserId, targetUserId);
+      const conv = await startConversationWithUser(currentUserId, target);
       await sendDirectMessage({
-        conversationId: convId,
+        conversationId: conv.id,
         senderId: currentUserId,
         content: shareText,
       });
       triggerHaptic("success");
-      setSentUserIds((prev) => ({ ...prev, [targetUserId]: true }));
+      setSentUserIds((prev) => ({ ...prev, [target.id]: true }));
       await queryClient.invalidateQueries({ queryKey: ["conversations", currentUserId] });
     } finally {
       setSendingUserId(null);
@@ -518,7 +528,7 @@ export function ShareVideoModal({
                           </View>
                           <Pressable
                             disabled={sent || busy}
-                            onPress={() => void handleSendToDm(p.id)}
+                            onPress={() => void handleSendToDm(p)}
                             style={{
                               flexDirection: "row",
                               alignItems: "center",
