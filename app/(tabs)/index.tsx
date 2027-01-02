@@ -38,6 +38,21 @@ import { FeedCompeteTicket } from "@/components/compete/FeedCompeteTicket";
 import { PostCard } from "@/components/feed/PostCard";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
+import {
+  DoodleBadges,
+  DoodleBlog,
+  DoodleChats,
+  DoodleCompete,
+  DoodleItch,
+  DoodleJournal,
+  DoodleLeaders,
+  DoodleLive,
+  DoodleReels,
+  DoodleSettings,
+  DoodleSpaces,
+  DoodleTrending,
+  DoodleVideos,
+} from "@/components/ui/DoodleIcons";
 import { supabase } from "@/integrations/supabase/client";
 import {
   fetchFollowingIds,
@@ -51,19 +66,19 @@ import { cn } from "@/lib/utils";
 type FeedTab = "all" | "following" | "trending";
 
 const QUICK_NAV_ITEMS = [
-  { label: "Blog", route: "/blog", Icon: BookOpen, color: "#fa8231" },
-  { label: "Journal", route: "/journal", Icon: NotebookPen, color: "#c8a34b" },
-  { label: "Live", route: "/live", Icon: Radio, color: "#ef4444" },
-  { label: "Videos", route: "/video", Icon: Film, color: "#fa8231" },
-  { label: "Clips", route: "/video/reels", Icon: Clapperboard, color: "#fa8231" },
-  { label: "Trending", route: "/trending", Icon: Flame, color: "#f97316" },
-  { label: "Compete", route: "/compete", Icon: Trophy, color: "#eab308" },
-  { label: "Leaders", route: "/leaderboards", Icon: BarChart3, color: "#3b82f6" },
-  { label: "Badges", route: "/achievements", Icon: Award, color: "#a855f7" },
-  { label: "Itch", route: "/itch", Icon: Lightbulb, color: "#10b981" },
-  { label: "Spaces", route: "/(tabs)/communities", Icon: Users, color: "#fa8231" },
-  { label: "Chats", route: "/(tabs)/messages", Icon: MessageCircle, color: "#0ea5e9" },
-  { label: "Settings", route: "/(tabs)/settings", Icon: Settings, color: "#64748b" },
+  { label: "Blog", route: "/blog", Icon: DoodleBlog, color: "#fa8231" },
+  { label: "Journal", route: "/journal", Icon: DoodleJournal, color: "#c8a34b" },
+  { label: "Live", route: "/live", Icon: DoodleLive, color: "#ef4444" },
+  { label: "Videos", route: "/video", Icon: DoodleVideos, color: "#fa8231" },
+  { label: "Clips", route: "/video/reels", Icon: DoodleReels, color: "#c8a34b" },
+  { label: "Trending", route: "/trending", Icon: DoodleTrending, color: "#fa8231" },
+  { label: "Compete", route: "/compete", Icon: DoodleCompete, color: "#c8a34b" },
+  { label: "Leaders", route: "/leaderboards", Icon: DoodleLeaders, color: "#fa8231" },
+  { label: "Badges", route: "/achievements", Icon: DoodleBadges, color: "#a855f7" },
+  { label: "Itch", route: "/itch", Icon: DoodleItch, color: "#10b981" },
+  { label: "Spaces", route: "/(tabs)/communities", Icon: DoodleSpaces, color: "#c8a34b" },
+  { label: "Chats", route: "/(tabs)/messages", Icon: DoodleChats, color: "#fa8231" },
+  { label: "Settings", route: "/(tabs)/settings", Icon: DoodleSettings, color: "#9e9890" },
 ] as const;
 
 /**

@@ -8,38 +8,37 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Path } from "react-native-svg";
+import Svg, { Circle, Path } from "react-native-svg";
 import {
-  Home,
-  MessageCircle,
-  Search,
-  User,
-  Users,
-} from "lucide-react-native";
+  DoodleChats,
+  DoodleHome,
+  DoodleProfile,
+  DoodleSearch,
+  DoodleSpaces,
+} from "@/components/ui/DoodleIcons";
+import { triggerHaptic } from "@/lib/utils/haptics";
 
 const USE_NATIVE_DRIVER = Platform.OS !== "web";
 const HIDDEN_ROUTES = new Set(["settings"]);
 const ROUTE_ALIASES: Record<string, string> = { settings: "profile" };
 const BAR_HEIGHT = 62;
 const CIRCLE_SIZE = 50;
-const NOTCH_OVERHANG = 18; // Cradles the circle deeper inside the U-notch like the reference
+const NOTCH_OVERHANG = 18;
 const SIDE_MARGIN = 14;
 const CORNER_R = 22;
 
 const ICON_MAP: Record<
   string,
-  React.ComponentType<{ color: string; size: number; strokeWidth?: number }>
+  React.ComponentType<{ color?: string; size?: number; strokeWidth?: number }>
 > = {
-  index: Home,
-  search: Search,
-  communities: Users,
-  messages: MessageCircle,
-  profile: User,
+  index: DoodleHome,
+  search: DoodleSearch,
+  communities: DoodleSpaces,
+  messages: DoodleChats,
+  profile: DoodleProfile,
 };
 
 function buildNotchedTrackPath(trackW: number, centerX: number): string {
-  // True symmetric semi-circular U-notch cradling the 50px orange circle
-  // with an even ~7px gap all around.
   const outer = 48;
   const inner = 29;
   const depth = 39;
@@ -57,11 +56,11 @@ function buildNotchedTrackPath(trackW: number, centerX: number): string {
 }
 
 /**
- * Custom animated curved-notch bottom navigation bar matching Postrama's
- * noir (#0f0f0f) + orange (#fa8231) palette.
- * Uses a GPU-translated SVG notch track + floating circle driven by
- * Animated.spring (useNativeDriver: true) for smooth 60fps transitions across
- * iOS, Android, Expo Go, Lovable Quick View, and Web.
+ * Approved Option B Bottom Navigation Bar:
+ * - Signature curved-notch OLED bar
+ * - Pure black active circle + white Brush Ink / Mono-line doodle icon
+ * - Orbiting doodled orange dashed ring + subtle warm aura
+ * - Haptic buzz on every tab press
  */
 export function AnimatedTabBar({
   state,
@@ -100,6 +99,19 @@ export function AnimatedTabBar({
 
   const animIndex = useRef(new Animated.Value(activeVisibleIndex)).current;
   const popScale = useRef(new Animated.Value(1)).current;
+  const spinAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.timing(spinAnim, {
+        toValue: 1,
+        duration: 14000,
+        useNativeDriver: USE_NATIVE_DRIVER,
+      })
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [spinAnim]);
 
   useEffect(() => {
     Animated.spring(animIndex, {
@@ -119,17 +131,13 @@ export function AnimatedTabBar({
     }).start();
   }, [activeVisibleIndex, animIndex, popScale]);
 
-  const count = Math.max(1, visibleRoutes.length);
-  const innerPad = 12;
-  const usableW = Math.max(100, barWidth - innerPad * 2);
-  const tabW = usableW / count;
+  const count = visibleRoutes.length;
+  const innerPad = 14;
+  const slotWidth = count > 0 ? (barWidth - innerPad * 2) / count : barWidth;
+  const firstCenter = innerPad + slotWidth * 0.5;
+  const lastCenter = innerPad + slotWidth * Math.max(count - 0.5, 0.5);
 
-  // Center X of first and last tabs inside barWidth
-  const firstCenter = innerPad + tabW / 2;
-  const lastCenter = innerPad + tabW * (count - 0.5);
-
-  // Oversized track SVG with integer center so the notch stays razor-sharp
-  const trackW = Math.round(barWidth) * 3;
+  const trackW = barWidth * 2 + 120;
   const trackNotchCenter = trackW / 2;
   const trackPath = useMemo(
     () => buildNotchedTrackPath(trackW, trackNotchCenter),
@@ -137,8 +145,7 @@ export function AnimatedTabBar({
   );
 
   const notchTranslateX = animIndex.interpolate({
-    inputRange:
-      count > 1 ? [0, count - 1] : [0, 1],
+    inputRange: count > 1 ? [0, count - 1] : [0, 1],
     outputRange:
       count > 1
         ? [firstCenter - trackNotchCenter, lastCenter - trackNotchCenter]
@@ -146,15 +153,19 @@ export function AnimatedTabBar({
   });
 
   const circleTranslateX = animIndex.interpolate({
-    inputRange:
-      count > 1 ? [0, count - 1] : [0, 1],
+    inputRange: count > 1 ? [0, count - 1] : [0, 1],
     outputRange:
       count > 1
         ? [firstCenter - CIRCLE_SIZE / 2, lastCenter - CIRCLE_SIZE / 2]
         : [firstCenter - CIRCLE_SIZE / 2, firstCenter - CIRCLE_SIZE / 2],
   });
 
-  const ActiveIcon = ICON_MAP[visibleRoutes[activeVisibleIndex]?.name] ?? Home;
+  const ringRotate = spinAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ["0deg", "360deg"],
+  });
+
+  const ActiveIcon = ICON_MAP[visibleRoutes[activeVisibleIndex]?.name] ?? DoodleHome;
 
   return (
     <View
@@ -173,7 +184,7 @@ export function AnimatedTabBar({
           }
         }}
       >
-        {/* Clipped rounded black bar carrying the sliding SVG notch */}
+        {/* Clipped rounded OLED bar carrying the sliding SVG notch */}
         <View style={styles.barClip}>
           <Animated.View
             style={[
@@ -187,7 +198,7 @@ export function AnimatedTabBar({
             <Svg width={trackW} height={BAR_HEIGHT}>
               <Path
                 d={trackPath}
-                fill="#161618"
+                fill="#141416"
                 stroke="#2c2c30"
                 strokeWidth={1}
               />
@@ -195,7 +206,7 @@ export function AnimatedTabBar({
           </Animated.View>
         </View>
 
-        {/* Floating orange active circle */}
+        {/* Option B: Pure black active circle + orbiting doodled orange dashes + white Brush/Mono icon */}
         <Animated.View
           pointerEvents="none"
           style={[
@@ -208,14 +219,37 @@ export function AnimatedTabBar({
             },
           ]}
         >
-          <ActiveIcon color="#ffffff" size={22} strokeWidth={2.2} />
+          <Animated.View
+            style={{
+              position: "absolute",
+              top: -4,
+              left: -4,
+              width: CIRCLE_SIZE + 8,
+              height: CIRCLE_SIZE + 8,
+              transform: [{ rotate: ringRotate }],
+            }}
+          >
+            <Svg width={CIRCLE_SIZE + 8} height={CIRCLE_SIZE + 8} viewBox="0 0 60 60">
+              <Circle
+                cx={30}
+                cy={30}
+                r={27}
+                fill="none"
+                stroke="#fa8231"
+                strokeWidth={2}
+                strokeDasharray="10 5 3 5 7 5"
+                strokeLinecap="round"
+              />
+            </Svg>
+          </Animated.View>
+          <ActiveIcon color="#f5f0e6" size={27} />
         </Animated.View>
 
         {/* Interactive tab hit targets */}
         <View style={[styles.buttonsRow, { paddingHorizontal: innerPad }]}>
           {visibleRoutes.map((route, idx) => {
             const isFocused = idx === activeVisibleIndex;
-            const Icon = ICON_MAP[route.name] ?? Home;
+            const Icon = ICON_MAP[route.name] ?? DoodleHome;
 
             const onPress = () => {
               const event = emitter?.emit({
@@ -223,8 +257,10 @@ export function AnimatedTabBar({
                 target: route.key,
                 canPreventDefault: true,
               });
-              const onAliasSubpage = activeRouteName !== effectiveRouteName && route.name === effectiveRouteName;
+              const onAliasSubpage =
+                activeRouteName !== effectiveRouteName && route.name === effectiveRouteName;
               if ((!isFocused || onAliasSubpage) && !event?.defaultPrevented) {
+                triggerHaptic("light");
                 navigateToTab(route.key);
               }
             };
@@ -238,9 +274,7 @@ export function AnimatedTabBar({
                 accessibilityLabel={route.name}
                 style={styles.tabButton}
               >
-                {!isFocused ? (
-                  <Icon color="#b5b5bb" size={21} strokeWidth={1.8} />
-                ) : null}
+                {!isFocused ? <Icon color="#9e9890" size={23} /> : null}
               </Pressable>
             );
           })}
@@ -273,7 +307,7 @@ const styles = StyleSheet.create({
     backgroundColor: "transparent",
     shadowColor: "#000000",
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.35,
+    shadowOpacity: 0.45,
     shadowRadius: 14,
     elevation: 12,
   },
@@ -290,13 +324,13 @@ const styles = StyleSheet.create({
     width: CIRCLE_SIZE,
     height: CIRCLE_SIZE,
     borderRadius: CIRCLE_SIZE / 2,
-    backgroundColor: "#fa8231",
+    backgroundColor: "#09090b",
     alignItems: "center",
     justifyContent: "center",
     shadowColor: "#fa8231",
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.45,
-    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.35,
+    shadowRadius: 14,
     elevation: 14,
   },
   buttonsRow: {
