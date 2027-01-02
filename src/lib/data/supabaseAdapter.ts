@@ -248,6 +248,7 @@ export async function sbCreatePost(input: CreatePostInput): Promise<PostItem> {
         input.mediaUrls && input.mediaUrls.length > 0 ? input.mediaUrls : null,
       media_type: input.mediaType ?? null,
       thumbnail_url: input.thumbnailUrl ?? null,
+      is_clip: Boolean(input.isClip),
       community_id: input.communityId ?? null,
       is_locked: Boolean(
         input.isLocked && input.unlockPrice && input.unlockPrice >= 10

@@ -406,6 +406,7 @@ export default function VideoUploadScreen() {
         mediaUrls: [uploadedVideo.url],
         mediaType: "video",
         thumbnailUrl,
+        isClip,
       });
 
       if (selectedPlaylistId && createdPost?.data?.id) {

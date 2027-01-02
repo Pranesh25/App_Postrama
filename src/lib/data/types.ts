@@ -148,6 +148,7 @@ export interface CreatePostInput {
   mediaUrls?: string[] | null;
   mediaType?: "image" | "video" | "audio" | null;
   thumbnailUrl?: string | null;
+  isClip?: boolean;
   isLocked?: boolean;
   unlockPrice?: number | null;
   previewText?: string | null;
