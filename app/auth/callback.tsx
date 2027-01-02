@@ -33,11 +33,23 @@ export default function AuthCallbackScreen() {
       let resolvedRefreshToken = refresh_token;
 
       if (Platform.OS === "web" && typeof window !== "undefined") {
-        const searchParams = new URLSearchParams(window.location.search || "");
-        const rawHash = window.location.hash.startsWith("#")
-          ? window.location.hash.slice(1)
-          : window.location.hash;
-        const hashParams = new URLSearchParams(rawHash || "");
+        // Consume any 0ms pre-boot callback snapshot captured by public/index.html
+        const preboot = (window as unknown as {
+          __POSTRAMA_AUTH_CALLBACK__?: { hash?: string; search?: string };
+        }).__POSTRAMA_AUTH_CALLBACK__;
+        if (preboot) {
+          delete (window as unknown as { __POSTRAMA_AUTH_CALLBACK__?: unknown })
+            .__POSTRAMA_AUTH_CALLBACK__;
+        }
+
+        const searchParams = new URLSearchParams(
+          preboot?.search || window.location.search || ""
+        );
+        const rawSourceHash = preboot?.hash || window.location.hash || "";
+        const rawHash = rawSourceHash.startsWith("#")
+          ? rawSourceHash.slice(1)
+          : rawSourceHash;
+        const hashParams = new URLSearchParams(rawHash);
 
         resolvedCode = resolvedCode || searchParams.get("code") || undefined;
         resolvedNext = resolvedNext || searchParams.get("next") || undefined;

@@ -16,6 +16,32 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <!-- 0ms cross-browser OAuth URL scrubber (Chrome, Edge, Safari, Firefox, WebView) -->
+    <script>
+      (function () {
+        try {
+          var loc = window.location;
+          var hash = loc.hash || "";
+          var search = loc.search || "";
+          var hasSensitiveHash =
+            hash.indexOf("access_token=") !== -1 ||
+            hash.indexOf("refresh_token=") !== -1 ||
+            hash.indexOf("provider_token=") !== -1 ||
+            hash.indexOf("id_token=") !== -1;
+          var hasAuthCode =
+            loc.pathname.indexOf("/auth/callback") === 0 &&
+            search.indexOf("code=") !== -1;
+          if (hasSensitiveHash || hasAuthCode) {
+            window.__POSTRAMA_AUTH_CALLBACK__ = {
+              hash: hasSensitiveHash ? hash : "",
+              search: search,
+            };
+            window.history.replaceState({}, document.title, loc.pathname);
+          }
+        } catch (e) {}
+      })();
+    </script>
     <!-- The `react-native-web` recommended style reset: https://necolas.github.io/react-native-web/docs/setup/#root-element -->
     <style id="expo-reset">
       /* These styles make the body full-height */
