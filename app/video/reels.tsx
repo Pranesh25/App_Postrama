@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -90,6 +92,9 @@ export default function VideoReelsScreen() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const wheelLockRef = useRef(0);
   const touchStartYRef = useRef<number | null>(null);
+  const slideY = useRef(new Animated.Value(0)).current;
+  const slideOpacity = useRef(new Animated.Value(1)).current;
+  const transitionDirRef = useRef<1 | -1>(1);
   const watchRef = useRef<{
     postId: string;
     counted: boolean;
@@ -235,21 +240,63 @@ export default function VideoReelsScreen() {
     enabled: Boolean(commentsOpen && activeReel?.id),
   });
 
+  const runSlideTransition = useCallback(
+    (direction: 1 | -1, updateIndex: () => void) => {
+      transitionDirRef.current = direction;
+      Animated.parallel([
+        Animated.timing(slideY, {
+          toValue: -direction * 46,
+          duration: 120,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: Platform.OS !== "web",
+        }),
+        Animated.timing(slideOpacity, {
+          toValue: 0.2,
+          duration: 120,
+          useNativeDriver: Platform.OS !== "web",
+        }),
+      ]).start(() => {
+        updateIndex();
+        slideY.setValue(direction * 46);
+        slideOpacity.setValue(0.25);
+        Animated.parallel([
+          Animated.spring(slideY, {
+            toValue: 0,
+            tension: 78,
+            friction: 11,
+            useNativeDriver: Platform.OS !== "web",
+          }),
+          Animated.timing(slideOpacity, {
+            toValue: 1,
+            duration: 180,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: Platform.OS !== "web",
+          }),
+        ]).start();
+      });
+    },
+    [slideY, slideOpacity]
+  );
+
   const goNext = useCallback(() => {
-    if (reels.length <= 1) return;
-    setActiveIndex((i) => Math.min(reels.length - 1, i + 1));
-    setPaused(false);
-    setProgress(0);
+    if (reels.length <= 1 || activeIndex >= reels.length - 1) return;
     triggerHaptic("light");
-  }, [reels.length]);
+    runSlideTransition(1, () => {
+      setActiveIndex((i) => Math.min(reels.length - 1, i + 1));
+      setPaused(false);
+      setProgress(0);
+    });
+  }, [reels.length, activeIndex, runSlideTransition]);
 
   const goPrev = useCallback(() => {
-    if (reels.length <= 1) return;
-    setActiveIndex((i) => Math.max(0, i - 1));
-    setPaused(false);
-    setProgress(0);
+    if (reels.length <= 1 || activeIndex <= 0) return;
     triggerHaptic("light");
-  }, [reels.length]);
+    runSlideTransition(-1, () => {
+      setActiveIndex((i) => Math.max(0, i - 1));
+      setPaused(false);
+      setProgress(0);
+    });
+  }, [reels.length, activeIndex, runSlideTransition]);
 
   // Reset watch tracker & attempt autoplay with sound when switching reels
   useEffect(() => {
@@ -505,6 +552,8 @@ export default function VideoReelsScreen() {
   }
 
   const mediaUrl = activeReel.media_urls?.[0] ?? null;
+  const nextReelUrl = reels[activeIndex + 1]?.media_urls?.[0] ?? null;
+  const prevReelUrl = reels[activeIndex - 1]?.media_urls?.[0] ?? null;
 
   const renderActionRail = (compact: boolean) => (
     <View style={{ alignItems: "center", gap: compact ? 14 : 16 }}>
@@ -732,20 +781,28 @@ export default function VideoReelsScreen() {
           </View>
         ) : null}
 
-        {/* CENTER — 9:16 AUTO-PLAYING LOOPING REEL STAGE */}
-        <Pressable
-          onPress={handleTogglePlay}
+        {/* CENTER — 9:16 AUTO-PLAYING LOOPING REEL STAGE (with spring slide transition) */}
+        <Animated.View
           style={{
             width: isDesktop ? frameWidth : "100%",
             height: isDesktop ? frameHeight : "100%",
             maxWidth: isDesktop ? undefined : frameWidth,
+            alignSelf: "center",
+            opacity: slideOpacity,
+            transform: [{ translateY: slideY }],
+          }}
+        >
+        <Pressable
+          onPress={handleTogglePlay}
+          style={{
+            width: "100%",
+            height: "100%",
             borderRadius: isDesktop ? 22 : Platform.OS === "web" && width > 500 ? 18 : 0,
             overflow: "hidden",
             backgroundColor: "#000000",
             borderWidth: isDesktop ? 1.3 : 0,
             borderColor: "#262523",
             position: "relative",
-            alignSelf: "center",
           }}
         >
           {mediaUrl && Platform.OS === "web" ? (
@@ -942,6 +999,34 @@ export default function VideoReelsScreen() {
             />
           </View>
         </Pressable>
+        </Animated.View>
+
+        {/* Preload adjacent reels off-screen so swiping starts with zero buffering lag */}
+        {Platform.OS === "web" ? (
+          <View
+            pointerEvents="none"
+            style={{ position: "absolute", width: 0, height: 0, opacity: 0, overflow: "hidden" }}
+          >
+            {nextReelUrl
+              ? React.createElement("video", {
+                  key: `preload-next-${nextReelUrl}`,
+                  src: nextReelUrl,
+                  preload: "auto",
+                  muted: true,
+                  playsInline: true,
+                })
+              : null}
+            {prevReelUrl
+              ? React.createElement("video", {
+                  key: `preload-prev-${prevReelUrl}`,
+                  src: prevReelUrl,
+                  preload: "metadata",
+                  muted: true,
+                  playsInline: true,
+                })
+              : null}
+          </View>
+        ) : null}
 
         {/* DESKTOP RIGHT ACTION RAIL (matching YouTube Shorts screenshot) */}
         {isDesktop ? (
