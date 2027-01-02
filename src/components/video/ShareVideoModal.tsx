@@ -1,7 +1,11 @@
 import React, { useState } from "react";
 import { Linking, Modal, Platform, Pressable, Share, Text, View } from "react-native";
-import { Check, Copy, Instagram, MessageCircle, Share2, X } from "lucide-react-native";
+import { useQueryClient } from "@tanstack/react-query";
+import { router } from "expo-router";
+import { Check, Copy, Instagram, MessageCircle, Repeat2, Share2, X } from "lucide-react-native";
 import Svg, { Path } from "react-native-svg";
+import { createPost } from "@/lib/data/postRepository";
+import { useAuth } from "@/providers/AuthProvider";
 
 type ShareVideoModalProps = {
   visible: boolean;
@@ -23,10 +27,38 @@ export function ShareVideoModal({
   title,
   url,
 }: ShareVideoModalProps) {
+  const queryClient = useQueryClient();
+  const { user, isAuthenticated } = useAuth();
   const [copied, setCopied] = useState(false);
   const [igNote, setIgNote] = useState(false);
+  const [sharingFeed, setSharingFeed] = useState(false);
+  const [sharedToFeed, setSharedToFeed] = useState(false);
 
   const shareText = title ? `${title} — ${url}` : url;
+
+  const handleShareOnFeed = async () => {
+    if (!isAuthenticated || !user?.id) {
+      onClose();
+      router.push("/auth");
+      return;
+    }
+    setSharingFeed(true);
+    try {
+      await createPost({
+        userId: user.id,
+        title: null,
+        content: title ? `${title}\n${url}` : url,
+      });
+      setSharedToFeed(true);
+      await queryClient.invalidateQueries({ queryKey: ["pilot-posts"] });
+      setTimeout(() => {
+        setSharedToFeed(false);
+        onClose();
+      }, 1100);
+    } finally {
+      setSharingFeed(false);
+    }
+  };
 
   const copyToClipboard = async () => {
     try {
@@ -156,6 +188,38 @@ export function ShareVideoModal({
                 <X size={15} color="#f5f0e6" />
               </Pressable>
             </View>
+
+            {/* Share on Postrama Feed */}
+            <Pressable
+              disabled={sharingFeed || sharedToFeed}
+              onPress={() => void handleShareOnFeed()}
+              style={({ pressed }) => [
+                {
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 8,
+                  borderRadius: 14,
+                  backgroundColor: sharedToFeed ? "#10b981" : "#fa8231",
+                  paddingVertical: 11,
+                  paddingHorizontal: 14,
+                },
+                pressed && { opacity: 0.85 },
+              ]}
+            >
+              {sharedToFeed ? (
+                <Check size={15} color="#000000" strokeWidth={2.8} />
+              ) : (
+                <Repeat2 size={16} color="#000000" strokeWidth={2.4} />
+              )}
+              <Text style={{ fontSize: 13, fontWeight: "900", color: "#000000" }}>
+                {sharedToFeed
+                  ? "Shared to Feed!"
+                  : sharingFeed
+                  ? "Sharing..."
+                  : "Share on Feed"}
+              </Text>
+            </Pressable>
 
             {/* Social Options Grid */}
             <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>

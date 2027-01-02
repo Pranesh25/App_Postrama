@@ -31,6 +31,7 @@ import {
 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Avatar } from "@/components/ui/Avatar";
+import { MediaCommentsSheet } from "@/components/video/MediaCommentsSheet";
 import { ShareVideoModal } from "@/components/video/ShareVideoModal";
 import { VideoBottomNav } from "@/components/video/VideoBottomNav";
 import { supabase } from "@/integrations/supabase/client";
@@ -79,14 +80,12 @@ export default function VideoReelsScreen() {
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
+  const [savedOverrides, setSavedOverrides] = useState<Record<string, boolean>>({});
   const [likeOverrides, setLikeOverrides] = useState<
     Record<string, { liked: boolean; count: number }>
   >({});
   const [followOverrides, setFollowOverrides] = useState<Record<string, boolean>>({});
   const [commentsOpen, setCommentsOpen] = useState(false);
-  const [commentText, setCommentText] = useState("");
-  const [postingComment, setPostingComment] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -200,6 +199,51 @@ export default function VideoReelsScreen() {
   }, [activeIndex, reels.length]);
 
   const activeReel = reels[activeIndex] ?? null;
+
+  // Persisted saved reels from Supabase (`public.saved_posts`)
+  const { data: serverSavedIds = [] } = useQuery({
+    queryKey: ["saved-posts-ids", currentUserId],
+    queryFn: async () => {
+      if (!supabase || !currentUserId) return [] as string[];
+      const { data } = await (supabase as any)
+        .from("saved_posts")
+        .select("post_id")
+        .eq("user_id", currentUserId);
+      return ((data ?? []) as Array<{ post_id: string }>).map((r) => r.post_id);
+    },
+    enabled: Boolean(currentUserId),
+  });
+
+  const isReelSaved = (postId: string) =>
+    postId in savedOverrides ? savedOverrides[postId] : serverSavedIds.includes(postId);
+
+  const handleToggleSave = async (postId: string) => {
+    if (!supabase) return;
+    if (!isAuthenticated || !currentUserId) {
+      router.push({ pathname: "/auth", params: { next: "/video/reels" } });
+      return;
+    }
+    triggerHaptic("light");
+    const nextSaved = !isReelSaved(postId);
+    setSavedOverrides((prev) => ({ ...prev, [postId]: nextSaved }));
+    try {
+      if (nextSaved) {
+        await (supabase as any).from("saved_posts").insert({
+          user_id: currentUserId,
+          post_id: postId,
+        });
+      } else {
+        await (supabase as any)
+          .from("saved_posts")
+          .delete()
+          .eq("user_id", currentUserId)
+          .eq("post_id", postId);
+      }
+      await queryClient.invalidateQueries({ queryKey: ["saved-posts-ids", currentUserId] });
+    } catch {
+      setSavedOverrides((prev) => ({ ...prev, [postId]: !nextSaved }));
+    }
+  };
 
   // Fetch following status for active creator
   const { data: serverFollowing = false } = useQuery({
@@ -638,12 +682,9 @@ export default function VideoReelsScreen() {
         </Text>
       </Pressable>
 
-      {/* Save */}
+      {/* Save (persisted in Supabase saved_posts) */}
       <Pressable
-        onPress={() => {
-          triggerHaptic("light");
-          setSavedIds((prev) => ({ ...prev, [activeReel.id]: !prev[activeReel.id] }));
-        }}
+        onPress={() => void handleToggleSave(activeReel.id)}
         style={{ alignItems: "center", gap: 4 }}
       >
         <View
@@ -651,23 +692,23 @@ export default function VideoReelsScreen() {
             width: compact ? 42 : 46,
             height: compact ? 42 : 46,
             borderRadius: 23,
-            backgroundColor: savedIds[activeReel.id]
+            backgroundColor: isReelSaved(activeReel.id)
               ? "rgba(200,163,75,0.22)"
               : "rgba(255,255,255,0.12)",
             borderWidth: 1,
-            borderColor: savedIds[activeReel.id] ? "#c8a34b" : "rgba(255,255,255,0.18)",
+            borderColor: isReelSaved(activeReel.id) ? "#c8a34b" : "rgba(255,255,255,0.18)",
             alignItems: "center",
             justifyContent: "center",
           }}
         >
           <Bookmark
             size={20}
-            color={savedIds[activeReel.id] ? "#c8a34b" : "#ffffff"}
-            fill={savedIds[activeReel.id] ? "#c8a34b" : "none"}
+            color={isReelSaved(activeReel.id) ? "#c8a34b" : "#ffffff"}
+            fill={isReelSaved(activeReel.id) ? "#c8a34b" : "none"}
           />
         </View>
-        <Text style={{ fontSize: 10.5, fontWeight: "700", color: "#e5e0d8" }}>
-          {savedIds[activeReel.id] ? "Saved" : "Save"}
+        <Text style={{ fontSize: 10.5, fontWeight: "700", color: isReelSaved(activeReel.id) ? "#c8a34b" : "#e5e0d8" }}>
+          {isReelSaved(activeReel.id) ? "Saved" : "Save"}
         </Text>
       </Pressable>
 
@@ -1086,100 +1127,14 @@ export default function VideoReelsScreen() {
         ) : null}
       </View>
 
-      {/* Inline Comments Drawer — stays inside /video/reels, NEVER opens /post/... */}
-      <Modal
+      {/* Threaded Comments Drawer (Reply, Like, Edit, Delete) — stays inside /video/reels */}
+      <MediaCommentsSheet
         visible={commentsOpen}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setCommentsOpen(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-          style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.65)" }}
-        >
-          <Pressable style={{ flex: 1 }} onPress={() => setCommentsOpen(false)} />
-          <View
-            style={{
-              maxHeight: "72%",
-              backgroundColor: "#111113",
-              borderTopLeftRadius: 22,
-              borderTopRightRadius: 22,
-              borderTopWidth: 1.3,
-              borderColor: "#2e2c2a",
-              padding: 16,
-              gap: 12,
-            }}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-              <Text style={{ fontSize: 16, fontWeight: "900", color: "#f5f0e6" }}>
-                Comments ({activeReel.comment_count})
-              </Text>
-              <Pressable onPress={() => setCommentsOpen(false)}>
-                <X size={20} color="#9e9890" />
-              </Pressable>
-            </View>
-
-            <ScrollView style={{ maxHeight: 340 }} contentContainerStyle={{ gap: 10 }}>
-              {loadingComments ? (
-                <ActivityIndicator color="#fa8231" style={{ paddingVertical: 20 }} />
-              ) : reelComments.length === 0 ? (
-                <Text style={{ fontSize: 13, color: "#9e9890", paddingVertical: 20, textAlign: "center" }}>
-                  No comments yet — be the first!
-                </Text>
-              ) : (
-                reelComments.map((c) => (
-                  <View key={c.id} style={{ flexDirection: "row", gap: 10, alignItems: "flex-start" }}>
-                    <Avatar sizePx={30} src={c.avatar_url} fallback={c.display_name} />
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Text style={{ fontSize: 12, fontWeight: "800", color: "#fa8231" }}>
-                        @{c.username}
-                      </Text>
-                      <Text style={{ fontSize: 13.5, color: "#f5f0e6", lineHeight: 19 }}>
-                        {c.content}
-                      </Text>
-                    </View>
-                  </View>
-                ))
-              )}
-            </ScrollView>
-
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <TextInput
-                value={commentText}
-                onChangeText={setCommentText}
-                placeholder="Add a comment..."
-                placeholderTextColor="#6e6a64"
-                onSubmitEditing={() => void handlePostComment()}
-                style={{
-                  flex: 1,
-                  borderRadius: 999,
-                  backgroundColor: "#09090b",
-                  borderWidth: 1.2,
-                  borderColor: "#2e2c2a",
-                  paddingHorizontal: 14,
-                  paddingVertical: 9,
-                  fontSize: 16,
-                  color: "#f5f0e6",
-                }}
-              />
-              <Pressable
-                disabled={!commentText.trim() || postingComment}
-                onPress={() => void handlePostComment()}
-                style={{
-                  width: 40,
-                  height: 40,
-                  borderRadius: 20,
-                  backgroundColor: commentText.trim() ? "#fa8231" : "#242321",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <Send size={16} color={commentText.trim() ? "#000000" : "#78736c"} />
-              </Pressable>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+        onClose={() => setCommentsOpen(false)}
+        postId={activeReel.id}
+        currentUserId={currentUserId}
+        isAuthenticated={isAuthenticated}
+      />
 
       <ShareVideoModal
         visible={shareOpen}
